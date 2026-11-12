@@ -115,6 +115,15 @@ class ImageView(tk.Canvas):
         self.ox, self.oy = (cw - w * self.scale) / 2, (ch - h * self.scale) / 2
         self.render()
 
+    def fit_width(self):
+        """Fit the image width to the window, at the top (the tall full-stack images)."""
+        if self.img is None:
+            return
+        self.auto_fit = False
+        self.scale = max(self.winfo_width(), 1) / self.img.size[0]
+        self.ox = self.oy = 0.0
+        self.render()
+
     def render(self):
         self.delete("all")
         if self.img is None:
@@ -307,7 +316,8 @@ class App:
         self.image_box.pack(side="left")
         self.image_box.bind("<<ComboboxSelected>>", lambda e: self.open_image(self.images[self.image_box.current()]))
         ttk.Button(bar, text=">", width=3, command=lambda: self._step_image(1)).pack(side="left")
-        ttk.Button(bar, text="Fit image", command=lambda: self.view.fit()).pack(side="left", padx=8)
+        ttk.Button(bar, text="Fit image", command=lambda: self.view.fit()).pack(side="left", padx=(8, 0))
+        ttk.Button(bar, text="Fit width", command=lambda: self.view.fit_width()).pack(side="left", padx=(4, 8))
         self.tuning_lbl = ttk.Label(bar, text="", font=("Segoe UI", 9, "bold"))
         self.tuning_lbl.pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bar, text="", foreground="#444")
@@ -699,9 +709,15 @@ class MeasurementTab(ttk.Frame):
 
         try:
             from . import analyses
-            analysis = analyses.name_of(self.m.load_config())
+            cfg = self.m.load_config()
+            analysis = analyses.name_of(cfg)
         except (OSError, ValueError) as e:   # ValueError: unknown analysis (config newer than the code?)
             ttk.Label(self, text=f"Can't read {self.m.config}:\n{e}", foreground="#c00000").pack(pady=20)
+            self.wafer_tab = False
+            return
+        if analysis == "none" and cfg.get("view") == "wafer":   # no analysis: the images on a wafer overview
+            from .gui_overview import WaferOverviewTab
+            WaferOverviewTab(self, self.m, cfg).pack(fill="both", expand=True)
             self.wafer_tab = False
             return
         if analysis == "none":   # plate not implemented yet: only browse its images
