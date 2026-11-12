@@ -5,6 +5,7 @@ Implement SPIO logo for program icon
 P1:
 
 P2:
+Implement .lext scans
 
 P3:
 
