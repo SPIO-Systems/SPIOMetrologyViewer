@@ -12,6 +12,7 @@ wafer:
 # Design values: the analyses use these instead of their config values (locked in the tuning tab)
 lens:
   nominal_roc_um: 16198          # design radius of curvature of the lenses (P4 3D profile)
+  master_roc_um: 15546           # design R of the master (M4): the replicas are designed larger by the shrinkage
 mirror:
   size_um: [1213, 1630]          # mirror width, height (P2 with mirror; the mirror rectangle of the P2 3D profile)
 oap:                             # off-axis parabola of the P2 mirrors (P2 3D profile, see spiometrologyviewer/oap3d.py)

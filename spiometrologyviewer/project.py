@@ -23,9 +23,12 @@ from . import workspace
 FILE = "project.yaml"
 
 # Design value in project.yaml -> {analysis: config path}. These win over the config, and are shown
-# locked in the step-by-step tuning.
+# locked in the step-by-step tuning. "<analysis>@master" applies to master types only (a type other
+# types name as their `master:` in measurements.yaml), over the plain entry: the P4 master was made
+# with a smaller R than the replicas, which grow by the polymer's shrinkage while curing.
 DESIGN = {
     ("lens", "nominal_roc_um"): {"lens3d": ("nominal_roc_um",)},
+    ("lens", "master_roc_um"): {"lens3d@master": ("nominal_roc_um",)},
     ("mirror", "size_um"): {"mirror": ("mirror", "size_um"), "oap3d": ("oap", "mirror_size_um")},
     ("oap", "xof_um"): {"oap3d": ("oap", "xof_um")},
     ("oap", "pf_um"): {"oap3d": ("oap", "pf_um")},
@@ -53,19 +56,20 @@ class Project:
     def is_legacy(self, plate, wafer):
         return wafer in self.legacy.get(plate, ())
 
-    def design_paths(self, analysis):
-        """{config path: value} that project.yaml sets for `analysis`."""
+    def design_paths(self, analysis, master=False):
+        """{config path: value} that project.yaml sets for `analysis` (of a master type: `master`)."""
         found = {}
-        for (section, key), targets in DESIGN.items():
-            value = self.design.get(section, {}).get(key)
-            if value is not None and analysis in targets:
-                found[targets[analysis]] = value
+        for target in [analysis] + ([f"{analysis}@master"] if master else []):
+            for (section, key), targets in DESIGN.items():
+                value = self.design.get(section, {}).get(key)
+                if value is not None and target in targets:
+                    found[targets[target]] = value
         return found
 
-    def overlay(self, cfg, analysis):
+    def overlay(self, cfg, analysis, master=False):
         """`cfg` with the project's design values filled in (a copy)."""
         cfg = copy.deepcopy(cfg)
-        for path, value in self.design_paths(analysis).items():
+        for path, value in self.design_paths(analysis, master).items():
             d = cfg
             for k in path[:-1]:
                 d = d.setdefault(k, {})

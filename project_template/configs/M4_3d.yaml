@@ -15,7 +15,7 @@ calibration:
   z_pct: 100.0
 
 bin_px: 4                 # blocks of n x n pixels are averaged (0.96 um pixels -> ~3.8 um)
-nominal_roc_um: 16198     # design radius of curvature of the imprinted lenses
+nominal_roc_um: 15546     # design radius of curvature of the master (project.yaml lens.master_roc_um wins)
 
 noise:
   max_step_um: 2.0        # a pixel further than this from the median of its 3 x 3 neighbours is unreliable

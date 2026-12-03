@@ -343,7 +343,7 @@ class App:
         self.defaults = measurement.load_config() if measurement else io.load_config(self.config_path)
         self.cfg = copy.deepcopy(self.defaults)
         # design values from project.yaml: shown locked (see project.DESIGN)
-        self.locked = (list(measurement.project.design_paths(analyses.name_of(self.cfg)))
+        self.locked = (list(measurement.project.design_paths(analyses.name_of(self.cfg), measurement.is_master))
                        if measurement is not None and measurement.project is not None else [])
         self.wafer_folders = {}  # wafer label -> image folder, for the wafer box (measurement only)
         # the region (mirror / lens) is not a tunable parameter, so the steps stay the same

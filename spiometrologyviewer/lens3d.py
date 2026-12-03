@@ -576,7 +576,22 @@ def annotation_lines(s, cfg):
              f"residual rms {m['residual_rms_nm']:.0f} nm, colour scale +-{residual_range(s['residual'], cfg):.0f} nm",
              f"astig {m['astig_nm']:.0f}  coma {m['coma_nm']:.0f}  spherical {m['spherical_nm']:.0f} nm",
              f"stitching {m['stitch_rms_nm']:.0f} nm rms"]
-    return lines + master.annotation_lines(m, "d_roc_pct", "R")
+    lines += master.annotation_lines(m, "d_roc_pct", "R")
+    if m.get("master_image") and m.get("d_roc_design_pct"):
+        lines.append(f"R vs master by design {m['d_roc_design_pct']:+.2f}% (master nominal "
+                     f"{m['master_nominal_roc_um'] / 1000:.3f} mm): measured {m['d_roc_vs_design_pct']:+.2f}% beyond")
+    return lines
+
+
+def design_ratio_metrics(m, cfg):
+    """R vs master against the design: the master can have its own nominal R (project.yaml
+    lens.master_roc_um; the P4 replicas are designed larger by the polymer's shrinkage). d_roc_design_pct
+    is the change by design, d_roc_vs_design_pct the measured change beyond it ({} without a master)."""
+    if not m.get("master_image"):
+        return {}
+    n, mn = cfg["nominal_roc_um"], master.master_config(cfg)["nominal_roc_um"]
+    return {"master_nominal_roc_um": mn, "d_roc_design_pct": 100.0 * (n - mn) / mn,
+            "d_roc_vs_design_pct": 100.0 * ((1 + m.get("d_roc_pct", np.nan) / 100) * mn / n - 1)}
 
 
 def step_master(s, cfg):
@@ -588,7 +603,10 @@ def master_lines(s, cfg, rm):
     if not s["sphere"]:
         return []
     R, mR = s["sphere"][3], rm.get("roc_um", np.nan)
-    return [f"R {R:.1f} um, master {mR:.1f} um: {R - mR:+.1f} um ({100 * (R - mR) / mR:+.3f}%)",
+    n, mn = cfg["nominal_roc_um"], master.master_config(cfg)["nominal_roc_um"]
+    design = (f"; by design {100 * (n - mn) / mn:+.3f}% (nominal {n:.0f} vs {mn:.0f} um), "
+              f"{100 * (R / mR * mn / n - 1):+.3f}% beyond" if n != mn else "")
+    return [f"R {R:.1f} um, master {mR:.1f} um: {R - mR:+.1f} um ({100 * (R - mR) / mR:+.3f}%){design}",
             f"Conic k {s['conic'][1]:+.3f}, master {rm.get('conic_k', np.nan):+.3f}; sag {s['sag']:.2f} um, "
             f"master {rm.get('sag_um', np.nan):.2f} um",
             f"Master residual to its sphere {rm.get('residual_rms_nm', np.nan):.0f} nm rms, astig "
@@ -598,6 +616,7 @@ def master_lines(s, cfg, rm):
 def step_metrics(s, cfg):
     m = image_metrics(s, cfg)
     m.update(master.metrics(s, cfg, m, MASTER_DELTAS))
+    m.update(design_ratio_metrics(m, cfg))
     s2 = {**s, "metrics_row": m}
     return {"metrics": m, "analysis": build_analysis(s2, cfg, annotation_lines(s2, cfg), plots_rgb(s2, cfg))}
 
@@ -643,6 +662,7 @@ METRICS = [
     Metric("pit_count", "Pits", 45, 70, 1),
     Metric("defect_max_nm", "Largest bump / pit [nm]", 10000, 25000, 500),
     Metric("d_roc_pct", "|R change vs master| [%]", 6, 8, 0.1, abs=True, enabled=False),
+    Metric("d_roc_vs_design_pct", "|R change vs master beyond design| [%]", 1, 2, 0.1, abs=True, enabled=False),
     *master.METRICS,
 ]
 
@@ -949,7 +969,8 @@ def i_metrics(s, cfg):
         "rim_roundness_um", "sag_um", "residual_rms_nm", "residual_pv_nm", "astig_nm", "coma_nm", "trefoil_nm",
         "spherical_nm", "midfreq_rms_nm", "stitch_rms_nm", "bump_count", "pit_count", "defect_max_nm",
         "tilt_x_pct", "tilt_y_pct", "corner_rms_um", "cal_source", *master.SUMMARY_COLUMNS,
-        "master_roc_um", "d_roc_um", "d_roc_pct", "d_conic_k", "d_sag_um", "d_residual_rms_nm", "d_astig_nm"])
+        "master_roc_um", "d_roc_um", "d_roc_pct", "master_nominal_roc_um", "d_roc_design_pct", "d_roc_vs_design_pct",
+        "d_conic_k", "d_sag_um", "d_residual_rms_nm", "d_astig_nm"])
 
 
 def step_ui():

@@ -158,6 +158,35 @@ def test_master_injected_into_config_but_never_saved(tmp_path):
     assert tuning._key(cfg) == tuning._key(other)
 
 
+def test_master_has_its_own_nominal_roc(tmp_path):
+    """lens.master_roc_um: the master type and the master scan analysed for a plate use it, the plate
+    keeps lens.nominal_roc_um; the change of R is judged against the design ratio."""
+    (tmp_path / "configs").mkdir()
+    for n in ("p4", "m4"):
+        (tmp_path / "configs" / f"{n}.yaml").write_text("analysis: lens3d\nnominal_roc_um: 1\n")
+    (tmp_path / "measurements.yaml").write_text(yaml.safe_dump({
+        "P4": {"3D profile": {"images": "P4/*", "config": "configs/p4.yaml", "tolerances": "tol/p4.yaml",
+                              "output": "output/P4", "master": "M4/3D profile"}},
+        "M4": {"3D profile": {"images": "Master4/*", "config": "configs/m4.yaml", "tolerances": "tol/m4.yaml",
+                              "output": "output/M4"}}}))
+    (tmp_path / "project.yaml").write_text("name: X\nmeasurements: .\nplates: [P4, M4]\n"
+                                           "lens:\n  nominal_roc_um: 16198\n  master_roc_um: 15546\n")
+    plates = measurements.load(tmp_path / "measurements.yaml")
+    p4, m4 = plates["P4"][0], plates["M4"][0]
+    assert m4.is_master and not p4.is_master
+    cfg = p4.load_config()
+    assert cfg["nominal_roc_um"] == 16198
+    assert m4.load_config()["nominal_roc_um"] == 15546
+    assert master.master_config(cfg)["nominal_roc_um"] == 15546
+    assert "_master" not in master.master_config(cfg)
+    assert list(p4.project.design_paths("lens3d", master=True).values()) == [15546]
+    m = {"master_image": "M4_007", "d_roc_pct": 100 * (16198 / 15546 - 1) + 0.5}
+    d = lens3d.design_ratio_metrics(m, cfg)
+    assert d["d_roc_design_pct"] == pytest.approx(4.194, abs=1e-3)
+    assert d["d_roc_vs_design_pct"] == pytest.approx(0.5 * 15546 / 16198, abs=1e-6)
+    assert lens3d.design_ratio_metrics({"master_image": ""}, cfg) == {}
+
+
 def test_find_master_scan_by_device(tmp_path):
     folder = tmp_path / "Master2" / "1.Generation"
     folder.mkdir(parents=True)

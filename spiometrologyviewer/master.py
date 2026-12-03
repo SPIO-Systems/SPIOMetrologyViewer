@@ -18,6 +18,7 @@ section (never saved, see io.save_config). Without it the step does nothing.
 
 All lengths are um, the difference in nm.
 """
+import copy
 import hashlib
 import json
 import warnings
@@ -90,9 +91,21 @@ def find_scan(cfg, name):
     return None
 
 
+def master_config(cfg):
+    """The plate's config as the master scan is analysed with: without the comparison's keys, with the
+    master's own design values (project.DESIGN "<analysis>@master", e.g. its nominal R)."""
+    c = copy.deepcopy({k: v for k, v in cfg.items() if k != "_master"})
+    for path, value in (cfg.get("_master") or {}).get("design", []):
+        d = c
+        for k in path[:-1]:
+            d = d.setdefault(k, {})
+        d[path[-1]] = copy.deepcopy(value)
+    return c
+
+
 def _config_key(cfg):
     """The parameters that change the master's analysis (not the output, not the comparison's own)."""
-    c = {k: v for k, v in cfg.items() if k not in ("_master", "master", "output")}
+    c = {k: v for k, v in master_config(cfg).items() if k not in ("master", "output")}
     return yaml.safe_dump(c, sort_keys=True)
 
 
@@ -132,7 +145,7 @@ def analyse(path, cfg, steps, metrics_fn):
         except (OSError, ValueError, KeyError):
             ref = None
     if ref is None:
-        mcfg = {k: v for k, v in cfg.items() if k != "_master"}
+        mcfg = master_config(cfg)
         s = {"name": path.stem, "path": path}
         for key, fn in steps:
             if key in ("master", "metrics"):

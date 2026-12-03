@@ -137,6 +137,8 @@ legacy wafers for its plate.
 **Design values** in `project.yaml` (`lens.nominal_roc_um`, `mirror.size_um`, `oap.xof_um` /
 `pf_um` / `theta_rad`, `aperture.size_um`, `slit.size_um`, `p5_mirror.size_um`, `full_stack.nominal_um`)
 replace those in the configs of the analyses that use them. The tuning tab shows them locked.
+`lens.master_roc_um` replaces `lens.nominal_roc_um` for the master type (M4): the master was made with
+R = 15.546 mm, and the replicas come out at the nominal 16.198 mm after the polymer shrinks while curing.
 
 **Masters.** A 3D-profile type with `master: <plate/type>` in `measurements.yaml` (P2 → `M2/3D profile`,
 P4 → `M4/3D profile`) compares every scan with the master scan of the same device number (see
@@ -632,13 +634,16 @@ The P2 mirrors and the P4 lenses are replicated from masters (Master2, Master4),
 the master's orientation and polarity. A plate scan is compared with the master scan of the same device
 number (`17013_2_P4_007_G001` with `17013_2_M4_007_G001`):
 
-1. The master scan is analysed with **the plate's parameters** (so both are fitted the same way) and
-   cached in `output/<plate>/<type>/master_cache/`. A change of parameters analyses the masters again.
+1. The master scan is analysed with **the plate's parameters** (so both are fitted the same way), except
+   the master's own design values (its nominal R, `lens.master_roc_um`), and cached in
+   `output/<plate>/<type>/master_cache/`. A change of parameters analyses the masters again.
 2. **Parameter changes** (plate − master): P4 `master_roc_um`, `d_roc_um`, `d_roc_pct`, `d_conic_k`,
    `d_sag_um`, `d_lens_diameter_um`, `d_residual_rms_nm`, `d_astig_nm`, `d_coma_nm`, `d_spherical_nm`;
    P2 `master_pf_um`, `d_pf_um`, `d_pf_pct`, `d_theta_mrad`, `d_rot_deg`, `d_vertex_dx_um` / `dy`,
    `d_sag_um`, `d_residual_rms_nm`, `d_residual_rect_rms_nm`, `d_residual_design_rms_nm`, `d_astig_nm`,
-   `d_coma_nm`.
+   `d_coma_nm`. P4 against the design: `master_nominal_roc_um`, `d_roc_design_pct` = the change of R by
+   design (16.198 vs 15.546 mm: +4.19 %) and `d_roc_vs_design_pct` = the measured change beyond it
+   ((R / R_master) / (16.198 / 15.546) − 1: positive = the replica shrank more than designed).
 3. **Residual to the master**: the master's leveled height map is moved onto the plate's (the plate's
    shift against the master, rim centres on each other, `master_dx_um` / `master_dy_um`, and its turn
    `master_rot_deg`, same signs as `d_vertex_*` / `d_rot_deg`; P4 without rotation, a sphere has no
