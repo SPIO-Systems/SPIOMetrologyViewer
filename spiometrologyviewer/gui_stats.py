@@ -14,8 +14,8 @@ from matplotlib.figure import Figure                                            
 from matplotlib.patches import Rectangle                                           # noqa: E402
 import numpy as np                                                                 # noqa: E402
 
-from . import wafer                                                                # noqa: E402
-from .gui import ScrollFrame, loading, status                                      # noqa: E402
+from . import style, wafer                                                                # noqa: E402
+from .gui import ScrollFrame, draw, loading, status                                      # noqa: E402
 from .gui_wafer import COLORS, NAMES, _pitch, fmt                                  # noqa: E402
 
 VIEWS = ["Yield bars", "Distribution curves", "Average wafer map", "Parameter vs parameter"]
@@ -36,6 +36,15 @@ def _short_names(names):
             for n in names}, prefix
 
 
+def tol_lines(ax, metric, axis="x"):
+    """The pass and fail cutoffs of a wafer.Metric (None: nothing) as dashed lines across the plot."""
+    if metric is None:
+        return
+    line = ax.axvline if axis == "x" else ax.axhline
+    line(metric.pass_max, color=COLORS["pass"], ls="--", lw=1.2, label=None)
+    line(metric.fail_min, color=COLORS["fail"], ls="--", lw=1.2, label=None)
+
+
 class StatsPanel(ttk.Frame):
     """Uses the wafers, positions and tolerances of `tab` (the same type's WaferMapTab), so
     tolerance changes there redraw it."""
@@ -43,7 +52,7 @@ class StatsPanel(ttk.Frame):
     def __init__(self, master, tab):
         super().__init__(master)
         self.tab = tab
-        self.pw = int(320 * self.winfo_fpixels("1i") / 96)
+        self.pw = int(320 * style.factor())
 
         self.df = None
         self.checks = {}      # wafer name -> BooleanVar
@@ -62,8 +71,10 @@ class StatsPanel(ttk.Frame):
         self._picked = {}     # scatter artist -> rows
         self._map_cells = []  # (x0, y0, x1, y1, text) for the hover text on the average map
 
+        self._stale = False   # a redraw was asked while hidden: done when shown
         self._build()
         tab.stats_window = self
+        self.bind("<Map>", lambda e: self._stale and self.redraw())
         self.reload()
 
     # ------------------------------------------------------------ layout
@@ -108,7 +119,7 @@ class StatsPanel(ttk.Frame):
 
         wf = ttk.LabelFrame(left, text="Wafers", padding=6)
         wf.pack(fill="both", expand=True, pady=(8, 0))
-        self.tuning_warn = ttk.Label(wf, foreground="#c62828", font=("Segoe UI", 9, "bold"),
+        self.tuning_warn = ttk.Label(wf, foreground="#c62828", font=style.font(9, "bold"),
                                      wraplength=self.pw - 40, justify="left")
         self.tuning_warn.pack(side="bottom", fill="x", pady=(4, 0))
         btns = ttk.Frame(wf)
@@ -123,7 +134,7 @@ class StatsPanel(ttk.Frame):
         right.pack(side="left", fill="both", expand=True)
         plot = ttk.Frame(right)
         right.add(plot, weight=3)
-        self.fig = Figure(dpi=self.winfo_fpixels("1i") * 0.75)   # a bit smaller than 1:1 so more fits
+        self.fig = Figure(dpi=style.fig_dpi())   # a bit smaller than 1:1 so more fits
         self.canvas = FigureCanvasTkAgg(self.fig, master=plot)
         bar = ttk.Frame(plot)
         bar.pack(side="bottom", fill="x")
@@ -138,12 +149,12 @@ class StatsPanel(ttk.Frame):
         right.add(table, weight=1)
         head = ttk.Frame(table)
         head.pack(fill="x")
-        self.table_lbl = ttk.Label(head, font=("Segoe UI", 9, "bold"))
+        self.table_lbl = ttk.Label(head, font=style.font(9, "bold"))
         self.table_lbl.pack(side="left")
         ttk.Button(head, text="Refresh", command=self.reload).pack(side="right")
         ttk.Button(head, text="Export table CSV...", command=self._export).pack(side="right", padx=4)
         cols = [c for c, _, _ in SUMMARY_COLUMNS]
-        dpi = self.winfo_fpixels("1i") / 96
+        dpi = style.factor()
         self.tree = ttk.Treeview(table, columns=cols, show="headings", height=6)
         for c, text, width in SUMMARY_COLUMNS:
             self.tree.heading(c, text=text)
@@ -180,13 +191,20 @@ class StatsPanel(ttk.Frame):
 
     def reload(self):
         """Read every wafer the map tab knows about (Refresh, or a new results folder)."""
+        key = self.tab.measurement.key if getattr(self.tab, "measurement", None) is not None else "Statistics"
         try:
-            with loading("Statistics: reading the results..."):
+            with loading(f"{key} statistics: reading the results..."):
                 self.df = wafer.load_all(self.tab.wafers, self.tab.positions, self.tab.tunings_dir,
-                                         progress=lambda i, n, name: status(f"Statistics: reading {name} ({i} of {n})..."))
+                                         progress=lambda i, n, name: status(f"{key} statistics: reading {name} "
+                                                                            f"({i} of {n})..."))
         except Exception as e:
             messagebox.showerror("Wafer statistics", f"Could not load the results:\n{e}", parent=self)
             self.df = None
+        with loading(f"{key} statistics: listing the wafers and parameters..."):
+            self._list_wafers()
+        self.redraw()
+
+    def _list_wafers(self):
         names = list(self.tab.wafers)
         self.tunings = ({} if self.df is None or self.df.empty else
                         {n: wafer.tuning_of(g) for n, g in self.df.groupby("wafer", sort=False)})
@@ -203,9 +221,8 @@ class StatsPanel(ttk.Frame):
             tk.Label(row, background=self.colors[n], width=2).pack(side="left", padx=(0, 4))
             ttk.Checkbutton(row, text=n, variable=var, command=self.redraw).pack(side="left")
             ttk.Label(self.wafer_list.inner, text=f"tuning: {self.tunings.get(n, wafer.tuning.UNKNOWN)}",
-                      foreground="#777", font=("Segoe UI", 8)).pack(anchor="w", padx=(36, 0))
+                      foreground="#777", font=style.font(8)).pack(anchor="w", padx=(36, 0))
         self._fill_params()
-        self.redraw()
 
     def _fill_params(self):
         if self.df is None or self.df.empty:
@@ -242,8 +259,19 @@ class StatsPanel(ttk.Frame):
     # ------------------------------------------------------------ drawing
 
     def redraw(self):
+        """Draw the plot and the table again; while hidden (e.g. a tolerance changed in the wafer map),
+        only once it is shown."""
         if not self.winfo_exists():
             return
+        if not self.winfo_ismapped():
+            self._stale = True
+            return
+        self._stale = False
+        key = self.tab.measurement.key if getattr(self.tab, "measurement", None) is not None else "Statistics"
+        with loading(f"{key} statistics: {self.view.get().lower()} of {self.x_var.get() or 'the parameter'}..."):
+            self._redraw(key)
+
+    def _redraw(self, key):
         self._fill_params()
         self.fig.clear()
         self._picked, self._map_cells = {}, []
@@ -258,7 +286,7 @@ class StatsPanel(ttk.Frame):
             self.summary = None
             self.tuning_warn.configure(text="")
             self._fill_table(None)
-            self.canvas.draw_idle()
+            draw(self.canvas, f"{key} statistics: drawing the plot...")
             return
         df = self.df[self.df["wafer"].isin(wafers)]
         self.short, prefix = _short_names(wafers)
@@ -281,7 +309,7 @@ class StatsPanel(ttk.Frame):
             self.fig.tight_layout(rect=(0, 0.035, 1, 1))   # room for the tuning note
         except Exception:
             pass
-        self.canvas.draw_idle()
+        draw(self.canvas, f"{key} statistics: drawing the plot...")
 
     def _tuning_note(self, df):
         """Which tuning the plotted data comes from, at the bottom of the figure (so it is in a
@@ -309,12 +337,8 @@ class StatsPanel(ttk.Frame):
                                        "them again to compare.")
 
     def _tol_lines(self, ax, param, axis="x"):
-        m = param.metric if param is not None else None
-        if m is None or not self.show_tol.get():
-            return
-        line = ax.axvline if axis == "x" else ax.axhline
-        line(m.pass_max, color=COLORS["pass"], ls="--", lw=1.2, label=None)
-        line(m.fail_min, color=COLORS["fail"], ls="--", lw=1.2, label=None)
+        if param is not None and self.show_tol.get():
+            tol_lines(ax, param.metric, axis)
 
     def _yield(self, ax, df, wafers, param):
         s = wafer.summary(df, param, self.tab.metrics, order=wafers)

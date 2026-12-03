@@ -29,6 +29,7 @@ from . import measurements, wafer, workspace
 FOLDER = workspace.PROJECT / "inventory"
 WAFERS_CSV = FOLDER / "wafers.csv"
 STACKS_CSV = FOLDER / "stacks.csv"
+SPECTROMETERS_CSV = FOLDER / "spectrometers.csv"
 WAFER_COLUMNS = ["wafer", "plate", "status", "added", "status_changed", "changed_by", "stack", "notes"]
 STACK_COLUMNS = ["stack", "item_a", "item_b", "status", "stacked_on", "created_by", "parent",
                  "good_devices", "defective_devices", "notes"]
@@ -301,3 +302,156 @@ def wafers_of(item, stacks):
     if not len(s):
         return [item]
     return wafers_of(s.iloc[0]["item_a"], stacks) + wafers_of(s.iloc[0]["item_b"], stacks)
+
+
+# ------------------------------------------------------------------ spectrometers
+# The finished units of each full stack (inventory/spectrometers.csv): what was measured on them while
+# they were built, where they are, and which characterization (spectrometer app analysis) was delivered.
+# Values are kept as typed; numbers are read with number().
+
+# (column, heading as in the overview .ods, width) in the order shown; notes last
+SPECTROMETER_FIELDS = [
+    ("punctured", "Punctured?", 120),
+    ("focus_fwhm_air_px", "Focus FWHM in air [px]", 90),
+    ("focus_contact_um", "Focus-to-contact distance [µm]", 100),
+    ("glued", "Glued?", 100),
+    ("precure_focus_mm", "Pre-cure focus distance [mm]", 95),
+    ("fwhm_before_cure_px", "FWHM before curing [px]", 95),
+    ("fwhm_after_cure_px", "FWHM after curing [px]", 110),
+    ("equiv_precure_mm", "Equivalent pre-cure position [mm]", 105),
+    ("peak_shift_950_px", "Shift in 950nm peak pixel location [px]", 110),
+    ("delivered_analysis", "Delivered analysis", 170),
+    ("location_status", "Location/Status", 130),
+    ("notes", "Notes", 400),
+]
+CURING_FIELDS = ["precure_focus_mm", "fwhm_before_cure_px", "fwhm_after_cure_px", "equiv_precure_mm",
+                 "peak_shift_950_px"]
+NUMERIC_FIELDS = ["focus_fwhm_air_px", "focus_contact_um"] + CURING_FIELDS
+SPECTROMETER_COLUMNS = ["stack", "unit"] + [c for c, _, _ in SPECTROMETER_FIELDS if c != "notes"] + \
+    ["changed", "changed_by", "notes"]
+LOCATIONS = ["In lab", "Characterized", "Shipped to FOSS", "At FOSS", "Returned", "Destroyed"]
+ID_SUFFIX = "DG"   # 17013_2_FS01 unit 6 -> 17013_2_FS01_U06DG
+
+
+def spectrometer_id(stack, unit):
+    return f"{stack}_U{int(unit):02d}{ID_SUFFIX}"
+
+
+def number(text):
+    """A number from a cell as typed ("19,09" -> 19.09), else None ("--", "18.55; 19.52", "")."""
+    try:
+        return float(str(text).strip().replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+
+
+def load_spectrometers(path=None):
+    df = _read(path or SPECTROMETERS_CSV, SPECTROMETER_COLUMNS)
+    return df
+
+
+def save_spectrometers(df, path=None):
+    _write(df, path or SPECTROMETERS_CSV)
+
+
+def set_spectrometer(stack, unit, user=None, path=None, **fields):
+    """Add or change the row of unit `unit` of `stack`: the given fields (columns of SPECTROMETER_COLUMNS)."""
+    df = load_spectrometers(path)
+    sel = (df["stack"] == stack) & (df["unit"] == str(int(unit)))
+    if not sel.any():
+        df = pd.concat([df, pd.DataFrame([{"stack": stack, "unit": str(int(unit))}])], ignore_index=True).fillna("")
+        sel = (df["stack"] == stack) & (df["unit"] == str(int(unit)))
+    unknown = set(fields) - set(SPECTROMETER_COLUMNS)
+    if unknown:
+        raise ValueError(f"Unknown spectrometer fields: {', '.join(sorted(unknown))}")
+    for k, v in fields.items():
+        df.loc[sel, k] = "" if v is None else str(v)
+    df.loc[sel, ["changed", "changed_by"]] = [now(), user or workspace.user()]
+    save_spectrometers(_sorted(df), path)
+
+
+def _sorted(df):
+    order = pd.to_numeric(df["unit"], errors="coerce")
+    return df.assign(_u=order).sort_values(["stack", "_u"], kind="stable").drop(columns="_u").reset_index(drop=True)
+
+
+def _merge(df, rows, user):
+    """`rows` ({(stack, unit): {field: value}}) into `df`, filling only empty fields. Returns (df, changed)."""
+    changed = 0
+    for (stack, unit), fields in rows.items():
+        sel = (df["stack"] == stack) & (df["unit"] == str(unit))
+        if not sel.any():
+            df = pd.concat([df, pd.DataFrame([{"stack": stack, "unit": str(unit)}])], ignore_index=True).fillna("")
+            sel = (df["stack"] == stack) & (df["unit"] == str(unit))
+        i = df.index[sel][0]
+        new = {k: v for k, v in fields.items() if v and not str(df.at[i, k]).strip()}
+        for k, v in new.items():
+            df.at[i, k] = v
+        if new:
+            df.loc[i, ["changed", "changed_by"]] = [now(), user or workspace.user()]
+            changed += 1
+    return _sorted(df), changed
+
+
+# heading in the overview .ods (lower case, start) -> column
+_ODS_HEADINGS = {"unit": "unit", "punctured": "punctured", "focus fwhm in air": "focus_fwhm_air_px",
+                 "focus-to-contact": "focus_contact_um", "notes": "notes", "glued": "glued",
+                 "pre-cure focus": "precure_focus_mm", "fwhm before curing": "fwhm_before_cure_px",
+                 "fwhm after curing": "fwhm_after_cure_px", "equivalent pre-cure": "equiv_precure_mm",
+                 "shift in 950": "peak_shift_950_px"}
+
+
+def read_ods(path):
+    """{(stack, unit): {field: text}} from the overview spreadsheet: one sheet per stack (named after it),
+    a heading row with "Unit", then one row per unit (rows like Mean / STD are left out)."""
+    from . import ods
+    found = {}
+    for sheet, rows in ods.read(path).items():
+        header, cols = None, {}
+        for row in rows:
+            if header is None:
+                low = [c.strip().lower() for c in row]
+                if "unit" in low:
+                    header = low.index("unit")
+                    for j, text in enumerate(low):
+                        col = next((c for h, c in _ODS_HEADINGS.items() if text.startswith(h)), None)
+                        if col and col != "unit":
+                            cols[j] = col
+                continue
+            cell = row[header].strip() if len(row) > header else ""
+            if not cell.isdigit():
+                continue
+            found[(sheet.strip(), int(cell))] = {c: " / ".join(row[j].strip().splitlines()) for j, c in cols.items() if j < len(row)
+                                                 and row[j].strip()}
+    return found
+
+
+def import_ods(ods_path, user=None, path=None):
+    """Fill spectrometers.csv from the overview spreadsheet; values already there are kept. Returns the
+    number of units changed."""
+    df, changed = _merge(load_spectrometers(path), read_ods(ods_path), user)
+    save_spectrometers(df, path)
+    return changed
+
+
+def delivered_in(folder):
+    """{(stack, unit): analysis folder name} from a delivered calibration package (<ID>/analysis_<time>/;
+    the newest if a unit has several)."""
+    import re
+    found = {}
+    for unit_dir in sorted(Path(folder).iterdir()):
+        m = re.match(r"^(?P<stack>.+_FS\d+)_U(?P<unit>\d+)", unit_dir.name, re.IGNORECASE)
+        analyses = sorted(p.name for p in unit_dir.glob("analysis_*") if p.is_dir()) if unit_dir.is_dir() else []
+        if m and analyses:
+            found[(m.group("stack"), int(m.group("unit")))] = analyses[-1]
+    return found
+
+
+def import_delivered(folder, user=None, path=None):
+    """Delivered analysis (where none is set) and location "Shipped to FOSS" (where empty) of every unit
+    in a calibration package. Returns the number of units changed."""
+    rows = {k: {"delivered_analysis": a, "location_status": "Shipped to FOSS"} for k, a in delivered_in(folder).items()}
+    df, changed = _merge(load_spectrometers(path), rows, user)
+    save_spectrometers(df, path)
+    return changed
+

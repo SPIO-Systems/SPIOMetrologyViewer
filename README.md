@@ -190,6 +190,23 @@ One tab per plate; inside it, one tab per measurement type; inside that:
 Types without an analysis (P1 Nanolab) have one **Browse** tab instead: pick a wafer and step through its
 images.
 
+After the plates come the **Inventory** and **Performance** tabs (below).
+
+**Status bar** (bottom):
+- **Left:** what the program is doing right now, e.g. "P4/3D profile: reading the results of
+  17013_2_P4_21..." or "Opening 17013_2_P4_001_G001.lext...". The mouse pointer is busy meanwhile.
+- **After it:** "Ready", followed by the last step that took longer than half a second and how long
+  it took. A pause can then be traced to its cause, usually a file read from Nextcloud for the first
+  time.
+- **Right, in orange:** work running in the background, such as step computations in the tuning tab,
+  a batch run ("Run on all images") or thumbnails being made.
+
+**Text size** (project bar, top right):
+- The size of all text and plots on this PC: 100–175 %. Changing it restarts the program.
+- It is saved in `settings.yaml` as `text_scale`.
+- The default is 130 % on Linux, where laptop screens are often denser than the 96 dpi X reports,
+  and 100 % on Windows, which scales by itself.
+
 ## Step-by-step tuning
 
 Goes through the pipeline one step at a time on one image: the image (with that step's result)
@@ -321,6 +338,112 @@ Excel (Windows locks open files, and saving fails).
 
 Assumptions: a wafer is named after its folder (unique over the plates). Device *n* of one item
 lies on device *n* of the other, all on `DevicePositionMap.xlsx`.
+
+### Spectrometers
+
+The **Spectrometers** tab of the Inventory tracks the finished units of each full stack. It replaces
+the overview spreadsheet. Choose a stack: its units 1–33 are listed in order. The data is saved in
+`inventory/spectrometers.csv`.
+
+**Columns:**
+- The same columns as the spreadsheet: Punctured?, Focus FWHM in air, Focus-to-contact distance,
+  Glued?, and (where a stack has them) the curing columns.
+- Then Delivered analysis, **Location/Status** and Notes.
+- Values are kept as typed. Mean and Std rows sum up the numeric columns.
+
+**Rows:**
+- Units with a characterization are shown bold, with ✓.
+- Rows are coloured by Location/Status, and can be filtered by it. Choose from In lab,
+  Characterized, Shipped to FOSS, At FOSS, Returned or Destroyed, or type your own.
+- Double-click a unit (or **Edit unit...**) to change its fields.
+
+**Delivered analysis (right):**
+- Shows every analysis of the selected unit, newest first, with its worst accuracy, fitted FWHM,
+  corrected stray light and failed checks.
+- Select one and **Set as delivered** (or double-click it); **Clear** removes it. The delivered one
+  is marked ★.
+- The Performance tab uses it in "Delivered" mode.
+
+**Import buttons:**
+- **Import .ods...** fills the empty fields from the overview spreadsheet: one sheet per stack, named
+  like `17013_2_FS01`. Values already in the inventory are kept, so it can be run again.
+- **Delivered from calibration folder...** reads a delivered calibration package (one folder per unit
+  with its `analysis_<time>` folder). It sets the delivered analysis, and the Location/Status
+  "Shipped to FOSS", where those are still empty.
+
+## Performance
+
+The **Performance** tab (after Inventory) sets the optical specs of the finished spectrometers,
+characterized in the SPIO Spectrometer App, against every metrology parameter of the plates they
+are made of. It shows how sensitive each spec is to each measured parameter.
+
+**Setup.** Copy the spectrometer sessions from the spectrometer's `~/spio-data` (the batch folders,
+e.g. `17013_2_FS01`) to a folder next to the plates, and name it in `project.yaml`:
+
+```yaml
+spectrometer:
+  data: ../Spectrometer          # relative to the project folder
+  id_pattern: '^(?P<stack>.+_FS\d+)_U(?P<unit>\d+)'   # 17013_2_FS01_U06DG -> stack 17013_2_FS01, unit 6
+```
+
+Every `results.json` below `data` is read. The raw frames of a session are skipped, so this is
+quick. Of each unit, the newest analysis of its newest session counts (sorted by their timestamped
+folder names, as in the spectrometer app). With **Analysis: Delivered** (above the units), a unit's
+delivered analysis is used instead, as picked in Inventory > Spectrometers. Units without one keep
+their newest, and the table's Analysis column says which was used.
+
+The **focus-to-contact distance** (Inventory > Spectrometers) is in the tab twice:
+- as a parameter ("Spectrometer: Focus-to-contact distance"), to see how it relates to the specs;
+- as a spec, to see which plate parameters relate to it.
+
+It is not correlated with itself.
+
+**Specs evaluated** (`performance.SPECS`):
+
+| Spec | From `results.json` | Limit line |
+|---|---|---|
+| Wavelength accuracy mean / std / worst | `accuracy_nm` | worst: < 0.2 nm |
+| Wavelength repeatability mean | `repeatability_nm.mean` | < 0.05 nm (the spec is for the worst line) |
+| Resolution FWHM mean / std / worst | `fwhm_fit_nm`: the fitted line widths, as in the resolution check | worst: < 10 nm |
+| Stray light uncorrected max | `straylight.max_percent` | – |
+| Notch filter absorbance max (uncorrected) | `notch.absorbance_max` (higher is better) | – |
+| SNR at max and at 1050 nm | `snr.max`, `snr.at` (1049 nm) | > 100, > 30 |
+| SRM 2065 976 nm error | check `srm_976_nm` | its certificate uncertainty |
+| Measurement points max / min | `pixel_distance_nm` | max: < 1 nm/px |
+
+Analyses made before the fitted FWHM existed (e.g. 17013_2_FS01_U19DG of 19 Nov) have no fitted
+widths, so their FWHM is left empty. Run the analysis again in the spectrometer app to fill it in.
+The exported CSV also has every check's value from `results.json`, as `check:<name>`.
+
+**Linking a unit to its plates.**
+- The unit number is the device number on every plate of the stack.
+- The plates come from the Inventory: the stack's top-level row in `inventory/stacks.csv` (e.g.
+  `17013_2_FS01_P12345`), followed down to its wafers.
+- A stack that isn't recorded there gets no plate data. Record it in the Inventory tab and the tab
+  reloads. A note lists such stacks.
+- Results kept under the stack's own name (Full Stack layer thicknesses: `17013_2_FS01`) are used
+  either way.
+
+**Views.**
+
+| View | What it shows |
+|---|---|
+| Sensitivity matrix | The Spearman rank correlation of each parameter (rows) with each spec (columns), with the number of units under it. The rows are the strongest parameters for the selected spec (boxed). Click a cell for that pair. |
+| Ranking for one spec | The parameters ordered by the strength of their correlation with the spec. Click a bar for that pair. |
+| Parameter vs spec | One point per unit, coloured by stack and labelled `FS01-U06`. Shows the spec limit (dotted) and the parameter's pass / fail cutoffs (dashed). |
+
+**Filters and table.**
+- Filter the parameters by plate and by "Only those with tolerances". Untick units to leave them
+  out, e.g. a unit whose characterization is not valid.
+- "Min. units" (default 4) hides correlations over fewer units: with 3 units a rank correlation can
+  only be ±1 or ±0.5.
+- The table lists the units, their failed checks and their wafers. **Export joined table CSV...**
+  writes everything in one row per unit.
+- The same is available without the GUI:
+  `python -m spiometrologyviewer.performance --csv joined.csv --spec fwhm_max_nm`.
+
+With a few units, a correlation only says where to look. Check the scatter, and wait for more
+units before you trust it.
 
 ## Output
 

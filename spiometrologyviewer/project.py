@@ -6,6 +6,8 @@
     wafer          units per wafer and the device position map
     lens, mirror, aperture, slit, p5_mirror, full_stack   design values, filled into the configs of the analyses that use them (DESIGN)
     legacy         per plate, wafers scanned before the current folder layout (see measurements.py)
+    spectrometer   where the spectrometer characterizations are and how their IDs name the stack and unit
+                   (see performance.py)
 
 A project folder without project.yaml (a workspace from before projects) is read with defaults: the
 metrology folder is the project folder, and the plates are those in measurements.yaml.
@@ -43,6 +45,7 @@ class Project:
     positions: Path = None
     design: dict = field(default_factory=dict)   # {"lens": {...}, "mirror": {...}}
     legacy: dict = field(default_factory=dict)   # {plate: {wafer, ...}}
+    spectrometer: dict = field(default_factory=dict)   # {"data": Path or None, "id_pattern": regex}
 
     def is_legacy(self, plate, wafer):
         return wafer in self.legacy.get(plate, ())
@@ -84,7 +87,19 @@ def load(folder=None):
         positions=folder / w.get("positions", "DevicePositionMap.xlsx"),
         design={k: dict(data.get(k) or {}) for k in {s for s, _ in DESIGN}},
         legacy={str(p): {str(n) for n in names or []} for p, names in (data.get("legacy") or {}).items()},
+        spectrometer=_spectrometer(data.get("spectrometer") or {}, folder),
     )
+
+
+SPECTROMETER_ID = r"^(?P<stack>.+_FS\d+)_U(?P<unit>\d+)"   # 17013_2_FS01_U06DG -> 17013_2_FS01, 6
+
+
+def _spectrometer(section, folder):
+    """project.yaml `spectrometer:`: the folder of characterizations (relative to the project folder) and
+    the regex with groups `stack` and `unit` that splits a spectrometer ID."""
+    data = section.get("data")
+    return {"data": workspace.resolve(data, folder) if data else None,
+            "id_pattern": str(section.get("id_pattern") or SPECTROMETER_ID)}
 
 
 def _inline(value, **kw):

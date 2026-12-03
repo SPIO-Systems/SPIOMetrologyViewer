@@ -27,3 +27,11 @@ full_stack:
 # Wafers scanned before the current folder layout, per plate, e.g. P2: [17013_2_P2_05, ...]. They are
 # listed and can be browsed, but only measurement types with `legacy: only` analyse them.
 legacy: {}
+
+# Spectrometer characterizations (SPIO Spectrometer App) for the Performance tab: `data` is a folder,
+# relative to this one, holding the sessions as copied from the spectrometer's ~/spio-data
+# (<ID>/characterization/<ID>_<time>/analysis_<time>/results.json, searched below it). `id_pattern`
+# splits a spectrometer ID into its full stack and unit (= device number on every plate of the stack).
+spectrometer:
+  data:                          # e.g. ../Spectrometer
+  id_pattern: '^(?P<stack>.+_FS\d+)_U(?P<unit>\d+)'   # 17013_2_FS01_U06DG -> stack 17013_2_FS01, unit 6

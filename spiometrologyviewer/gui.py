@@ -9,6 +9,7 @@ Mouse wheel zooms the image, dragging pans it, double-click fits it to the windo
 import argparse
 import contextlib
 import copy
+import functools
 import math
 import os
 import queue
@@ -28,7 +29,7 @@ if __name__ == "__main__" and not __package__:
 
 from PIL import Image, ImageTk
 
-from . import analyses, cli, gui_steps, io, measurements, pipeline, project, tuning, workspace
+from . import analyses, cli, gui_steps, io, measurements, pipeline, project, style, tuning, workspace
 from .gui_steps import get_param, set_param
 
 ROOT = workspace.PROJECT
@@ -41,42 +42,117 @@ def wheel_up(e):
     return e.num == 4 or getattr(e, "delta", 0) > 0
 
 
-# ------------------------------------------------------------------ loading status
-# Files are read on the GUI thread, which can take a while on a network drive (Nextcloud). The status
-# bar at the bottom of the window says what is being read, so a slow load can be told from a hang.
+# ------------------------------------------------------------------ status bar
+# Files are read and plots drawn on the GUI thread, which can take a while on a network drive
+# (Nextcloud). The status bar at the bottom says what is going on, so a slow step can be told from a hang:
+#   left   the work the GUI thread is doing now (loading() blocks, nested), else "Ready" with the
+#          last step that took a while and how long
+#   right  work running in the background (step computations, batch runs, thumbnails)
+# Everything here must be called on the GUI thread.
 
-_status_bar = None   # ttk.Label, made in build()
-_loading = 0         # depth of nested loading() blocks
+_status_bar = None   # ttk.Label (left), made in build()
+_background_bar = None   # ttk.Label (right)
+_stack = []          # running loading() blocks: [text shown, start time, own text], outermost first
+_background = {}     # key -> text of background work
+_last = None         # (text, seconds) of the last outermost loading() block
+SLOW = 0.5           # s: a finished step this long is still named after it ends
 
 
-def status(text):
-    """Show `text` in the status bar straight away, even while the GUI thread is busy."""
-    if _status_bar is not None and _status_bar.winfo_exists():
+def _alive(w):
+    try:
+        return w is not None and bool(w.winfo_exists())
+    except tk.TclError:
+        return False
+
+
+def _show(text):
+    if _alive(_status_bar):
         _status_bar.configure(text=text)
         _status_bar.update_idletasks()
 
 
+def status(text):
+    """Show `text` in the status bar straight away, even while the GUI thread is busy. Inside a loading()
+    block it replaces that block's text (progress), until the block ends."""
+    if _stack:
+        _stack[-1][0] = text
+    _show(text)
+
+
 def ready():
-    """Back to "Ready", unless a loading() block is still running."""
-    if _loading == 0:
-        status("Ready")
+    """Back to "Ready" (naming the last slow step), unless a loading() block is still running."""
+    if _stack:
+        return
+    text = "Ready"
+    if _last is not None and _last[1] >= SLOW:
+        text += f"   (last: {_last[0].rstrip('. ')}, {_last[1]:.1f} s)"
+    _show(text)
+
+
+def _cursor(name):
+    if not _alive(_status_bar):
+        return
+    root = _status_bar.winfo_toplevel()
+    for w in [root] + [c for c in root.winfo_children() if isinstance(c, tk.Toplevel)]:
+        try:
+            w.configure(cursor=name)
+        except tk.TclError:
+            pass
 
 
 @contextlib.contextmanager
 def loading(text):
-    """with loading("Loading ..."): shows `text` and a busy cursor meanwhile, then "Ready"."""
-    global _loading
-    _loading += 1
-    if _loading == 1 and _status_bar is not None and _status_bar.winfo_exists():
-        _status_bar.winfo_toplevel().configure(cursor="watch")
-    status(text)
+    """with loading("Reading ..."): shows `text` and a busy cursor meanwhile. Nested blocks show their own
+    text and give the outer one back when they end; the outermost ends with "Ready" and its duration."""
+    global _last
+    _stack.append([text, time.perf_counter(), text])
+    if len(_stack) == 1:
+        _cursor("watch")
+    _show(text)
     try:
         yield
     finally:
-        _loading -= 1
-        if _loading == 0 and _status_bar is not None and _status_bar.winfo_exists():
-            _status_bar.winfo_toplevel().configure(cursor="")
-        ready()
+        _, start, done = _stack.pop()
+        if _stack:
+            _show(_stack[-1][0])
+        else:
+            _last = (done, time.perf_counter() - start)
+            _cursor("")
+            ready()
+
+
+def busy(text):
+    """Decorator: the function runs inside loading(text)."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*args, **kw):
+            with loading(text):
+                return fn(*args, **kw)
+        return run
+    return wrap
+
+
+def draw(canvas, text="Drawing the plot..."):
+    """Draw a matplotlib canvas now, inside a loading() block (draw_idle would draw it later, after
+    "Ready", so a slow plot would look like a hang)."""
+    with loading(text):
+        canvas.draw()
+
+
+def background(key, text):
+    """Name work running in the background (right of the status bar) until background_done(key)."""
+    _background[key] = text
+    _show_background()
+
+
+def background_done(key):
+    if _background.pop(key, None) is not None:
+        _show_background()
+
+
+def _show_background():
+    if _alive(_background_bar):
+        _background_bar.configure(text="   ·   ".join(_background.values()))
 
 
 class ImageView(tk.Canvas):
@@ -100,10 +176,11 @@ class ImageView(tk.Canvas):
         self.bind("<Double-Button-1>", lambda e: self.fit())
         self.bind("<Motion>", self._motion)
 
-    def set_image(self, rgb):
-        new_size = self.img is None or self.img.size != (rgb.shape[1], rgb.shape[0])
-        self.img = Image.fromarray(rgb)
-        self.fit() if new_size or self.auto_fit else self.render()
+    def set_image(self, rgb, text="Drawing the image..."):
+        with loading(f"{text} ({rgb.shape[1]} x {rgb.shape[0]} px)"):
+            new_size = self.img is None or self.img.size != (rgb.shape[1], rgb.shape[0])
+            self.img = Image.fromarray(rgb)
+            self.fit() if new_size or self.auto_fit else self.render()
 
     def fit(self):
         self.auto_fit = True
@@ -186,7 +263,7 @@ class ParamRow(ttk.Frame):
         lo, hi = min(spec.lo, value, default), max(spec.hi, value, default)
         self.var = tk.IntVar(value=value) if spec.integer else tk.DoubleVar(value=value)
 
-        ttk.Label(self, text=spec.label, font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Label(self, text=spec.label, font=style.font(9, "bold")).grid(row=0, column=0, sticky="w")
         self.default_lbl = ttk.Label(self, foreground="#888")
         self.default_lbl.grid(row=0, column=1, sticky="e")
         tk.Scale(self, from_=lo, to=hi, resolution=spec.step, orient="horizontal", showvalue=False,
@@ -199,7 +276,7 @@ class ParamRow(ttk.Frame):
                                           else "") if t)
         if help_text:
             ttk.Label(self, text=help_text, foreground="#666", wraplength=wrap,
-                      font=("Segoe UI", 8)).grid(row=2, column=0, columnspan=2, sticky="w")
+                      font=style.font(8)).grid(row=2, column=0, columnspan=2, sticky="w")
         self.columnconfigure(0, weight=1)
         self.default = default
         self._show_default(value)
@@ -284,8 +361,9 @@ class App:
         self.rows = []
         self.results = queue.Queue()
         self.batch_running = False
+        self.label = measurement.key if measurement is not None else "Tuning"   # in status texts
 
-        self.pw = int(PANEL_WIDTH * root.winfo_fpixels("1i") / 96)
+        self.pw = int(PANEL_WIDTH * style.factor())
         self._build()
         self._show_tuning()
         self._show_step()
@@ -318,11 +396,11 @@ class App:
         ttk.Button(bar, text=">", width=3, command=lambda: self._step_image(1)).pack(side="left")
         ttk.Button(bar, text="Fit image", command=lambda: self.view.fit()).pack(side="left", padx=(8, 0))
         ttk.Button(bar, text="Fit width", command=lambda: self.view.fit_width()).pack(side="left", padx=(4, 8))
-        self.tuning_lbl = ttk.Label(bar, text="", font=("Segoe UI", 9, "bold"))
+        self.tuning_lbl = ttk.Label(bar, text="", font=style.font(9, "bold"))
         self.tuning_lbl.pack(side="left", padx=(8, 0))
         self.status = ttk.Label(bar, text="", foreground="#444")
         self.status.pack(side="left", padx=8)
-        self.hover = ttk.Label(bar, text="", foreground="#666", font=("Consolas", 9))
+        self.hover = ttk.Label(bar, text="", foreground="#666", font=style.mono(9))
         self.hover.pack(side="right")
 
         body = ttk.PanedWindow(self.container, orient="horizontal")
@@ -335,7 +413,7 @@ class App:
 
         self.crumbs = ttk.Frame(panel)
         self.crumbs.pack(fill="x")
-        self.title = ttk.Label(panel, font=("Segoe UI", 14, "bold"))
+        self.title = ttk.Label(panel, font=style.font(14, "bold"))
         self.title.pack(anchor="w", pady=(8, 2))
         self.text = ttk.Label(panel, wraplength=self.pw - 20, justify="left")
         self.text.pack(anchor="w", fill="x")
@@ -361,15 +439,15 @@ class App:
         self.run_btn = ttk.Button(self.finish, text="Run on all images...", command=self._run_all)
         self.run_btn.pack(side="left", padx=6)
 
-        self.info = tk.Text(panel, width=40, height=12, font=("Consolas", 9), wrap="word", relief="flat",
+        self.info = tk.Text(panel, width=40, height=12, font=style.mono(9), wrap="word", relief="flat",
                             background="#f4f4f4", state="disabled")
         self.info.pack(side="bottom", fill="x", pady=(6, 0))
-        ttk.Label(panel, text="This image", font=("Segoe UI", 9, "bold")).pack(side="bottom", anchor="w")
+        ttk.Label(panel, text="This image", font=style.font(9, "bold")).pack(side="bottom", anchor="w")
 
         ttk.Separator(panel).pack(fill="x", pady=6)
         head = ttk.Frame(panel)
         head.pack(fill="x")
-        ttk.Label(head, text="Parameters", font=("Segoe UI", 10, "bold")).pack(side="left")
+        ttk.Label(head, text="Parameters", font=style.font(10, "bold")).pack(side="left")
         ttk.Button(head, text="Reset step to defaults", command=self._reset_step).pack(side="right")
         self.params = ScrollFrame(panel)
         self.params.pack(fill="both", expand=True, pady=(4, 0))
@@ -381,7 +459,7 @@ class App:
         for i, s in enumerate(self.step_ui):
             color = "#0060c0" if i == self.step else ("#333" if i <= self.reached else "#aaa")
             lbl = ttk.Label(self.crumbs, text=f"{i + 1} {s.key}", foreground=color, cursor="hand2",
-                            font=("Segoe UI", 8, "bold" if i == self.step else "normal"))
+                            font=style.font(8, "bold" if i == self.step else "normal"))
             lbl.pack(side="left", padx=(0, 6))
             lbl.bind("<Button-1>", lambda e, i=i: self._go(i) if i <= self.reached else None)
 
@@ -474,7 +552,8 @@ class App:
 
     def _show_tuning(self):
         """Which tuning the current parameters are: an existing one, or new (made on Save / Run)."""
-        name = tuning.find(self.cfg, self.tunings_dir)
+        with loading(f"{self.label}: comparing the parameters with the saved tunings..."):
+            name = tuning.find(self.cfg, self.tunings_dir)
         if name:
             self.tuning_lbl.configure(text=f"Tuning: {name}", foreground="#2e7d32")
         else:
@@ -532,23 +611,27 @@ class App:
                 "overwrites each other's results. Only go on if that run has stopped."):
             return
         cfg = copy.deepcopy(self.cfg)
-        wafers = m.wafers(cfg)
+        with loading(f"{m.key}: looking for wafer folders..."):
+            wafers = m.wafers(cfg)
         if not wafers:
             messagebox.showerror("Run on all images", f"No wafer folders found in {m.images}")
             return
-        done = [w for w in wafers if (m.output / w / "results.csv").exists()]
-        current = tuning.find(cfg, self.tunings_dir) or "a new tuning"
+        with loading(f"{m.key}: checking which of the {len(wafers)} wafers have results..."):
+            done = [w for w in wafers if (m.output / w / "results.csv").exists()]
+            current = tuning.find(cfg, self.tunings_dir) or "a new tuning"
         text = (f"Analyse the {len(wafers)} wafers of {m.key} with the current parameters ({current})?\n"
                 f"Results go to {m.output}")
         skip = False
         if done:
             import pandas as pd
             old = set()
-            for w in done:
-                try:
-                    old.add(tuning.of_results(m.output / w, pd.read_csv(m.output / w / "results.csv"), self.tunings_dir))
-                except Exception:
-                    old.add(tuning.UNKNOWN)
+            with loading(f"{m.key}: reading the tunings of the {len(done)} wafers with results..."):
+                for w in done:
+                    try:
+                        old.add(tuning.of_results(m.output / w, pd.read_csv(m.output / w / "results.csv"),
+                                                  self.tunings_dir))
+                    except Exception:
+                        old.add(tuning.UNKNOWN)
             other = sorted(old - {current})
             warn = (f"\nThey were made with {', '.join(other)}: with No, the wafers will have different "
                     "tunings and can't be compared directly." if other else "")
@@ -571,6 +654,7 @@ class App:
     def _start_batch(self, run, out):
         self.batch_running = True
         self.run_btn.configure(state="disabled")
+        background(f"batch {id(self)}", f"Batch run {self.label}: starting")
 
         def work():
             try:
@@ -598,13 +682,16 @@ class App:
         if self.base is None:
             return
         if len(self.states) > self.step:
+            background_done(f"steps {id(self)}")   # a computation that was dropped
             self._render()
             return
         self.gen += 1
         gen, start, target = self.gen, len(self.states), self.step
         state = self.states[-1] if self.states else self.base
         cfg = copy.deepcopy(self.cfg)
-        self.status.configure(text=f"Computing {self.step_ui[start].key} ... {self.step_ui[target].key}", foreground="#c05000")
+        text = f"Computing {self.step_ui[start].key} ... {self.step_ui[target].key}"
+        self.status.configure(text=text, foreground="#c05000")
+        background(f"steps {id(self)}", f"{self.label}: {text}")
 
         def work():
             t0, new = time.perf_counter(), []
@@ -629,7 +716,9 @@ class App:
                     self._computed(*msg[1:])
                 elif msg[0] == "progress":
                     self.status.configure(text=msg[1], foreground="#444")
+                    background(f"batch {id(self)}", f"Batch run {self.label}: {msg[1].strip()[:80]}")
                 elif msg[0] == "batch_done":
+                    background_done(f"batch {id(self)}")
                     self.batch_running = False
                     self.run_btn.configure(state="normal")
                     self.status.configure(text=msg[1].splitlines()[0], foreground="#444")
@@ -642,7 +731,8 @@ class App:
 
     def _computed(self, gen, start, new, error, seconds):
         if gen != self.gen or len(self.states) != start:
-            return  # parameters changed meanwhile
+            return  # parameters changed meanwhile (a newer computation is running)
+        background_done(f"steps {id(self)}")
         self.states.extend(new)
         if error:
             self.status.configure(text="Error, see 'This image' box", foreground="#c00000")
@@ -656,7 +746,9 @@ class App:
             return
         ui, s = self.step_ui[self.step], self.states[self.step]
         try:
-            self.view.set_image(ui.views[self.view_var.get()](s, self.cfg))
+            with loading(f"{self.label}: drawing '{self.view_var.get()}' of step {self.step + 1}..."):
+                rgb = ui.views[self.view_var.get()](s, self.cfg)
+            self.view.set_image(rgb, f"{self.label}: showing step {self.step + 1}")
             self._set_info(ui.info(s, self.cfg) if ui.info else "")
         except Exception:
             self._set_info(traceback.format_exc())
@@ -782,6 +874,7 @@ def main(argv=None):
     except Exception:
         pass
     root = tk.Tk()
+    style.apply(root)
     if not workspace.reachable():
         root.withdraw()
         messagebox.showerror("SPIOMetrologyViewer", f"Can't reach the workspace folder\n{workspace.CONFIGURED}\n\n"
@@ -868,7 +961,7 @@ def new_project(root):
                ).grid(row=1, column=2, padx=(6, 0))
     ttk.Label(frm, text="Measurement types, configs and tolerances start from the template (project_template/); "
                         "edit measurements.yaml in the project folder afterwards for other folder layouts.",
-              foreground="#666", wraplength=520).grid(row=len(fields), column=0, columnspan=3, sticky="w", pady=(8, 0))
+              foreground="#666", wraplength=style.px(520)).grid(row=len(fields), column=0, columnspan=3, sticky="w", pady=(8, 0))
     done = {"ok": False}
 
     def create():
@@ -918,7 +1011,7 @@ def project_bar(root, tabs):
     bar = ttk.Frame(root, padding=(8, 4))
     names = list(workspace.projects())
     current = workspace.PROJECT_NAME or ""
-    ttk.Label(bar, text="Project:", font=("Segoe UI", 10, "bold")).pack(side="left")
+    ttk.Label(bar, text="Project:", font=style.font(10, "bold")).pack(side="left")
     var = tk.StringVar(value=current)
     box = ttk.Combobox(bar, textvariable=var, values=names, state="readonly", width=16)
     box.pack(side="left", padx=4)
@@ -970,17 +1063,41 @@ def project_bar(root, tabs):
         else:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
 
+    sizes = {f"{round(v * 100)} %": v for v in style.SIZES}
+    size_now = next((k for k, v in sizes.items() if abs(v - style.SCALE) < 1e-6), f"{round(style.SCALE * 100)} %")
+    size_var = tk.StringVar(value=size_now)
+
+    def text_size(e=None):
+        choice = size_var.get()
+        if choice == size_now:
+            return
+        if busy():
+            messagebox.showwarning("Text size", "A batch run is still going: change the text size when it is done.",
+                                   parent=root)
+            size_var.set(size_now)
+            return
+        if not messagebox.askokcancel("Text size", f"Text size {choice} on this PC? The program restarts.",
+                                      parent=root):
+            size_var.set(size_now)
+            return
+        workspace.save_settings(text_scale=sizes[choice])
+        restart(root)
+
     box.bind("<<ComboboxSelected>>", switch)
     ttk.Button(bar, text="Open project folder", command=open_folder).pack(side="right")
     ttk.Button(bar, text="New project...", command=new).pack(side="right", padx=6)
+    size_box = ttk.Combobox(bar, textvariable=size_var, values=list(sizes), state="readonly", width=7)
+    size_box.pack(side="right", padx=(2, 12))
+    size_box.bind("<<ComboboxSelected>>", text_size)
+    ttk.Label(bar, text="Text size:").pack(side="right")
     return bar
 
 
 def build(root, registry=measurements.DEFAULT_REGISTRY):
-    """The window: one tab per plate, inside it one tab per measurement type (MeasurementTab), and
-    the Inventory tab (gui_inventory.InventoryTab). Returns {"P2/With mirror": MeasurementTab, ...}."""
+    """The window: one tab per plate, inside it one tab per measurement type (MeasurementTab), the
+    Inventory tab (gui_inventory.InventoryTab) and the Performance tab (gui_performance.PerformanceTab). Returns {"P2/With mirror": MeasurementTab, ...}."""
     root.title(f"SPIOMetrologyViewer - {workspace.PROJECT_NAME}" if workspace.PROJECT_NAME else "SPIOMetrologyViewer")
-    root.geometry("1450x950")
+    root.geometry(f"{style.px(1450)}x{style.px(950)}")
     try:
         root.state("zoomed")                  # Windows
     except tk.TclError:
@@ -988,19 +1105,29 @@ def build(root, registry=measurements.DEFAULT_REGISTRY):
             root.attributes("-zoomed", True)  # Linux
         except tk.TclError:
             pass
-    style = ttk.Style(root)
-    style.configure("Plate.TNotebook.Tab", font=("Segoe UI", 11, "bold"), padding=(14, 4))
-    style.configure("Type.TNotebook.Tab", font=("Segoe UI", 10, "bold"), padding=(10, 3))
-    global _status_bar
-    _status_bar = ttk.Label(root, text="Ready", foreground="#555", padding=(8, 2))
-    _status_bar.pack(side="bottom", fill="x")
+    style.apply(root)   # fonts, text size, tree rows and the notebook tabs (also done in main)
+    global _status_bar, _background_bar
+    bar = ttk.Frame(root)
+    bar.pack(side="bottom", fill="x")
+    _status_bar = ttk.Label(bar, text="Starting...", foreground="#555", padding=(8, 2))
+    _status_bar.pack(side="left", fill="x", expand=True)
+    _background_bar = ttk.Label(bar, foreground="#c05000", padding=(8, 2))
+    _background_bar.pack(side="right")
     ttk.Separator(root).pack(side="bottom", fill="x")
+    root.update()   # the window and its status bar first, then the tabs
 
-    try:
-        plates = measurements.load(registry)
-    except Exception as e:
-        ttk.Label(root, text=f"Can't read {registry}:\n{e}", foreground="#c00000").pack(pady=40)
-        return {}
+    with loading("Starting: reading the plates and measurement types (measurements.yaml)..."):
+        try:
+            plates = measurements.load(registry)
+        except Exception as e:
+            ttk.Label(root, text=f"Can't read {registry}:\n{e}", foreground="#c00000").pack(pady=40)
+            return {}
+    with loading("Starting: making the tabs..."):
+        tabs = _build_tabs(root, registry, plates)
+    return tabs
+
+
+def _build_tabs(root, registry, plates):
     tabs = {}
     project_bar(root, tabs).pack(side="top", fill="x")
     notebook = ttk.Notebook(root, style="Plate.TNotebook")
@@ -1023,10 +1150,18 @@ def build(root, registry=measurements.DEFAULT_REGISTRY):
         return False
 
     from .gui_inventory import InventoryTab
+    from .gui_performance import PerformanceTab
     inventory_tab = InventoryTab(notebook, plates, show_wafer)
     notebook.add(inventory_tab, text="  Inventory  ")
+    performance_tab = PerformanceTab(notebook, plates)
+    notebook.add(performance_tab, text="  Performance  ")
+
+    def on_results():   # after a batch run: new wafers for the inventory, new data for the performance
+        inventory_tab.refresh()
+        performance_tab.mark_stale()
+
     for tab in tabs.values():
-        tab.on_results = inventory_tab.refresh
+        tab.on_results = on_results
     if not tabs:
         ttk.Label(root, text=f"No measurement types in {registry}", foreground="#c00000").pack(pady=40)
     return tabs

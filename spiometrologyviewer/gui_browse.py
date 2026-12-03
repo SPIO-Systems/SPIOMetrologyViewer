@@ -5,7 +5,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
-from . import io
+from . import io, style
 from .gui import ImageView, loading
 
 
@@ -31,7 +31,7 @@ class BrowseTab(ttk.Frame):
         ttk.Button(bar, text=">", width=3, command=lambda: self._step(1)).pack(side="left")
         ttk.Button(bar, text="Fit image", command=lambda: self.view.fit()).pack(side="left", padx=8)
         ttk.Button(bar, text="Refresh", command=self.refresh).pack(side="left")
-        self.hover = ttk.Label(bar, text="", foreground="#666", font=("Consolas", 9))
+        self.hover = ttk.Label(bar, text="", foreground="#666", font=style.mono(9))
         self.hover.pack(side="right")
         ttk.Label(self, text=f"{measurement.key}: no analysis yet, the images can only be browsed. "
                              f"Images from {measurement.base / measurement.images}", foreground="#666",

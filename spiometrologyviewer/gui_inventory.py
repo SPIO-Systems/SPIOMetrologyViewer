@@ -5,8 +5,8 @@ from tkinter import messagebox, simpledialog, ttk
 
 import numpy as np
 
-from . import inventory, wafer
-from .gui import loading, status
+from . import inventory, style, wafer
+from .gui import busy, loading, status
 from .gui_wafer import COLORS, LIGHT, NAMES, TEXT_ON, _pitch
 
 ROW_COLORS = {inventory.IN_STOCK: "#ffffff", inventory.RELEASED: "#dcf2dc", inventory.REJECTED: "#fadbd8",
@@ -23,7 +23,7 @@ class DeviceMap(tk.Canvas):
     """Small wafer map: one coloured box per device at its position, with its number."""
 
     def __init__(self, master, positions, on_hover=None):
-        super().__init__(master, background="white", highlightthickness=0, height=260)
+        super().__init__(master, background="white", highlightthickness=0, height=style.px(260))
         self.positions = positions
         self.on_hover = on_hover
         self.data = {}   # device -> (fill, text colour, hover text)
@@ -45,7 +45,7 @@ class DeviceMap(tk.Canvas):
         s = min((cw - 16) / span_x, (ch - 16) / span_y)
         ox, oy = (cw - span_x * s) / 2, (ch - span_y * s) / 2
         w, h = px * s * 0.45, py * s * 0.45
-        font = ("Segoe UI", -max(7, int(min(w, h) * 0.8)), "bold")
+        font = (style.UI, -max(7, int(min(w, h) * 0.8)), "bold")
         for dev, (x, y) in pos.items():
             fill, fg, tip = self.data.get(dev, (COLORS["nodata"], "black", f"Device {dev}: no data"))
             gx, gy = ox + (x - xs.min() + px / 2) * s, oy + (y - ys.min() + py / 2) * s
@@ -95,7 +95,7 @@ class InventoryTab(ttk.Frame):
         if not self.built:
             return
         try:
-            with loading("Looking for new wafers..."):
+            with loading("Inventory: looking for new wafers..."):
                 new = inventory.sync(self.plates, progress=status)
         except Exception as e:
             messagebox.showerror("Inventory", f"Could not update the inventory:\n{e}")
@@ -107,15 +107,17 @@ class InventoryTab(ttk.Frame):
 
     def reload(self):
         try:
-            self.wafers, self.stacks = inventory.load()
+            with loading(f"Inventory: reading {inventory.WAFERS_CSV.name} and {inventory.STACKS_CSV.name}..."):
+                self.wafers, self.stacks = inventory.load()
         except Exception as e:
             messagebox.showerror("Inventory", f"Could not read {inventory.FOLDER}:\n{e}")
             return
-        with loading("Reading the wafers' results..."):
+        with loading("Inventory: reading the wafers' results and tolerances..."):
             self._fill_wafers()
             self._fill_stacks()
             self._fill_items()
             self._show_pair()
+        self.spectrometers.reload()
 
     def _status(self, item):
         return inventory.item_status(item, self.wafers, self.stacks, self.plates)
@@ -126,7 +128,8 @@ class InventoryTab(ttk.Frame):
     def _write(self, fn, *args):
         """Run an inventory change; show the error if it fails. True if it worked."""
         try:
-            fn(*args)
+            with loading("Inventory: saving..."):
+                fn(*args)
         except (OSError, ValueError) as e:
             messagebox.showerror("Inventory", str(e))
             return False
@@ -140,7 +143,7 @@ class InventoryTab(ttk.Frame):
         self.notebook.pack(fill="both", expand=True)
         self.warn_bad = tk.BooleanVar(value=False)
         for title, build in (("Wafers", self._build_wafers), ("Plan a stack", self._build_plan),
-                             ("Stacks", self._build_stacks)):
+                             ("Stacks", self._build_stacks), ("Spectrometers", self._build_spectrometers)):
             frame = ttk.Frame(self.notebook, padding=6)
             self.notebook.add(frame, text=f"  {title}  ")
             build(frame)
@@ -150,7 +153,7 @@ class InventoryTab(ttk.Frame):
         tree = ttk.Treeview(frame, columns=[c for c, _, _ in columns], **kw)
         for c, text, width in columns:
             tree.heading(c, text=text)
-            tree.column(c, width=width, anchor="w" if width > 90 else "center")
+            tree.column(c, width=style.px(width), anchor="w" if width > 90 else "center")
         bar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=bar.set)
         tree.pack(side="left", fill="both", expand=True)
@@ -185,10 +188,10 @@ class InventoryTab(ttk.Frame):
                 ("stack", "Stack", 70), ("changed", "Status changed", 150), ("notes", "Notes", 300)]
         frame, self.wafer_tree = self._tree(master, cols, show="tree headings", selectmode="extended")
         self.wafer_tree.heading("#0", text="Wafer")
-        self.wafer_tree.column("#0", width=260)
+        self.wafer_tree.column("#0", width=style.px(260))
         frame.pack(fill="both", expand=True)
         self.wafer_tree.bind("<Double-Button-1>", lambda e: self._open_wafer())
-        ttk.Label(master, foreground="#666", font=("Segoe UI", 8), text=(
+        ttk.Label(master, foreground="#666", font=style.font(8), text=(
             "Device counts: worst status over the plate's measurement types with results, using their saved "
             "tolerances. Good % = devices not failing, of the devices on the map. Double-click a wafer to "
             "open its wafer map. Released wafers can be chosen in 'Plan a stack'.")).pack(anchor="w", pady=(4, 0))
@@ -199,7 +202,7 @@ class InventoryTab(ttk.Frame):
         self.item_a, self.item_b = tk.StringVar(), tk.StringVar()
         self.item_boxes = []
         for text, var in (("A:", self.item_a), ("B:", self.item_b)):
-            ttk.Label(bar, text=text, font=("Segoe UI", 9, "bold")).pack(side="left", padx=(0, 2))
+            ttk.Label(bar, text=text, font=style.font(9, "bold")).pack(side="left", padx=(0, 2))
             box = ttk.Combobox(bar, textvariable=var, state="readonly", width=30)
             box.pack(side="left", padx=(0, 12))
             box.bind("<<ComboboxSelected>>", lambda e: self._show_pair())
@@ -220,9 +223,9 @@ class InventoryTab(ttk.Frame):
         maps = ttk.Frame(master)
         maps.pack(fill="both", expand=True, pady=(8, 0))
         self.map_titles, self.maps = [], []
-        self.hover = ttk.Label(master, foreground="#444", font=("Consolas", 9))
+        self.hover = ttk.Label(master, foreground="#444", font=style.mono(9))
         for col in range(3):
-            t = ttk.Label(maps, font=("Segoe UI", 10, "bold"))
+            t = ttk.Label(maps, font=style.font(10, "bold"))
             t.grid(row=0, column=col, sticky="w", padx=4)
             m = DeviceMap(maps, self.positions, on_hover=lambda t: self.hover.configure(text=t))
             m.grid(row=1, column=col, sticky="nsew", padx=4)
@@ -234,26 +237,31 @@ class InventoryTab(ttk.Frame):
         legend.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
         for k in ("pass", "warn", "fail", "nodata"):
             tk.Label(legend, text=f" {NAMES[k]} ", background=COLORS[k], fg=TEXT_ON[k],
-                     font=("Segoe UI", 8, "bold")).pack(side="left", padx=1)
+                     font=style.font(8, "bold")).pack(side="left", padx=1)
         ttk.Label(legend, text="   stacked:").pack(side="left")
         for k in PAIR_COLORS:
             tk.Label(legend, text=f" {PAIR_NAMES[k]} ", background=PAIR_COLORS[k], fg=PAIR_TEXT[k],
-                     font=("Segoe UI", 8, "bold")).pack(side="left", padx=1)
+                     font=style.font(8, "bold")).pack(side="left", padx=1)
         self.hover.pack(anchor="w", pady=(2, 0))
-        self.pair_lbl = ttk.Label(master, font=("Segoe UI", 10, "bold"))
+        self.pair_lbl = ttk.Label(master, font=style.font(10, "bold"))
         self.pair_lbl.pack(anchor="w", pady=(4, 4))
 
         cols = [("b", "B", 260), ("good", "Good stacked", 90), ("yield", "Yield %", 70),
                 ("a_only", "Lost by A", 80), ("b_only", "Lost by B", 80), ("both", "Overlapping defects", 120)]
         frame, self.pair_tree = self._tree(master, cols, show="tree headings", selectmode="browse", height=8)
         self.pair_tree.heading("#0", text="A")
-        self.pair_tree.column("#0", width=260)
+        self.pair_tree.column("#0", width=style.px(260))
         frame.pack(fill="both")
         self.pair_tree.bind("<<TreeviewSelect>>", lambda e: self._pair_chosen())
-        ttk.Label(master, foreground="#666", font=("Segoe UI", 8), text=(
+        ttk.Label(master, foreground="#666", font=style.font(8), text=(
             "A stacked device is good only if it is good in both items, so the best pairs are those whose "
             "defective devices lie on the same positions. Click a suggestion to show it above.")
                   ).pack(anchor="w", pady=(4, 0))
+
+    def _build_spectrometers(self, master):
+        from .gui_spectrometers import SpectrometersPanel
+        self.spectrometers = SpectrometersPanel(master, self)
+        self.spectrometers.pack(fill="both", expand=True)
 
     def _build_stacks(self, master):
         bar = ttk.Frame(master)
@@ -266,14 +274,15 @@ class InventoryTab(ttk.Frame):
                 ("notes", "Notes", 300)]
         frame, self.stack_tree = self._tree(master, cols, show="tree headings", selectmode="browse")
         self.stack_tree.heading("#0", text="Stack / items")
-        self.stack_tree.column("#0", width=300)
+        self.stack_tree.column("#0", width=style.px(300))
         frame.pack(fill="both", expand=True)
-        ttk.Label(master, foreground="#666", font=("Segoe UI", 8), text=(
+        ttk.Label(master, foreground="#666", font=style.font(8), text=(
             "Good / defective devices are those predicted when the stack was recorded. An available stack can "
             "be stacked again with another wafer or stack.")).pack(anchor="w", pady=(4, 0))
 
     # ------------------------------------------------------------ filling
 
+    @busy("Inventory: device status of the wafers...")
     def _fill_wafers(self):
         t = self.wafer_tree
         t.delete(*t.get_children())
@@ -332,6 +341,7 @@ class InventoryTab(ttk.Frame):
         w = self.wafers[self.wafers["wafer"] == item]
         return f"{item} ({w.iloc[0]['status']})" if len(w) else item
 
+    @busy("Inventory: comparing items A and B...")
     def _show_pair(self):
         if self.wafers is None:
             return
@@ -376,9 +386,9 @@ class InventoryTab(ttk.Frame):
         return items
 
     def _ranked(self, partner_of=None):
-        items = self._candidates()
-        devs = self.devices or sorted(set().union(*(self._status(i) for i in items + [partner_of] if i)))
-        with loading("Comparing the items..."):
+        with loading("Inventory: comparing the items..."):
+            items = self._candidates()
+            devs = self.devices or sorted(set().union(*(self._status(i) for i in items + [partner_of] if i)))
             return inventory.rank_pairs(items, self.wafers, self.stacks, devs, self._defective(), self.plates,
                                         partner_of=partner_of)
 
@@ -389,7 +399,8 @@ class InventoryTab(ttk.Frame):
         self._fill_pairs(self._ranked(self.item_a.get()))
 
     def _suggest_all(self):
-        pairs = inventory.best_pairing(self._ranked())
+        with loading("Inventory: pairing all items..."):
+            pairs = inventory.best_pairing(self._ranked())
         if not pairs:
             messagebox.showinfo("Suggest pairing", "Fewer than two released wafers or available stacks.")
         self._fill_pairs(pairs)
@@ -478,7 +489,7 @@ class AddStackDialog(tk.Toplevel):
                  else ttk.Entry(f, textvariable=var, width=43))
             w.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=3)
             self.vars[label] = var
-        ttk.Label(f, foreground="#666", font=("Segoe UI", 8), wraplength=380, justify="left", text=(
+        ttk.Label(f, foreground="#666", font=style.font(8), wraplength=style.px(380), justify="left", text=(
             "Items are released wafers, available stacks or wafers in stock. Their status becomes 'stacked'."
         )).grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(6, 0))
         btns = ttk.Frame(f)
