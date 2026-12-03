@@ -8,18 +8,22 @@ The config key `analysis` picks one; P2 configs without it fall back to `region`
     grating     P3 grating: particles, streaks and discoloured spots
     alignment   P3 alignment marks: dark-line pattern offset vs the bright-line pattern, and dirt
     lens3d      P4 3D profile: lens shape from LEXT 3D scans (radius of curvature, residual, defects)
+    oap3d       P2 3D profile: off-axis parabolic mirror shape from LEXT 3D scans (focal length, angle, residual)
     p1_aperture P1 aperture: size and edges of the opening, dirt on the coating around it
     p1_slit     P1 slit: the same at higher magnification
     p5_mirror   P5 mirror: size of the mirror, dirt and stains on it
     full_stack  Full stack layer thicknesses: every glass, glue and polymer layer from a LEXT cross-section
     none        no analysis: the images can only be browsed
 
+The 3D profiles (lens3d, oap3d) compare each scan with its master's if measurements.yaml names one
+(see master.py).
+
 Each of the P1 / P3 / P4 / P5 modules defines STEPS (pipeline), step_ui() (tuning GUI) and METRICS (tolerances; per analysis
 type if a module serves several).
 """
 import importlib
 
-MODULES = {"p3_mirror": "p3mirror", "grating": "grating", "alignment": "alignment", "lens3d": "lens3d",
+MODULES = {"p3_mirror": "p3mirror", "grating": "grating", "alignment": "alignment", "lens3d": "lens3d", "oap3d": "oap3d",
            "p1_aperture": "p1opening", "p1_slit": "p1opening", "p5_mirror": "p5mirror",
            "full_stack": "fullstack"}
 NAMES = ["mirror", "lens", *MODULES, "none"]

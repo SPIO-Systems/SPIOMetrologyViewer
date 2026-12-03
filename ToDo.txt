@@ -6,6 +6,7 @@ P1:
 
 P2:
 Implement .lext scans
+3D profile from the back side (the active, concave side of the metal; possible with the LEXT's working distance, not for P4): the scan looks through glass and the polymer dome, so heights come out ~1/n too small (n_eff ~1.5-1.7 at NA 0.6) and Pf too long. Calibrate a z factor from devices scanned on both sides (front vs back, aligned like master.py), then in the load step multiply by it, negate z and mirror the map so the OAP fit and master comparison work unchanged. Decide folder / file naming
 
 P3:
 

@@ -25,7 +25,7 @@ from matplotlib.figure import Figure
 from scipy import ndimage, optimize
 from skimage import measure, morphology
 
-from . import gui_steps, io, report
+from . import gui_steps, io, master, report
 from .grating import region
 from .gui_steps import P, StepUI, outline, tint
 from .pipeline import Analysis
@@ -148,6 +148,47 @@ def zernike(j, rho, theta):
 
 def n_terms(n_max):
     return (n_max + 1) * (n_max + 2) // 2
+
+
+def zernike_split(s, res, area, xc, yc, a, n_max):
+    """Zernike terms (Noll, nm rms) of the residual map `res` over the disk of radius `a` around
+    (xc, yc), restricted to `area`. -> ({j: coefficient}, the rest: `res` minus the fitted terms on
+    `area`, NaN elsewhere)."""
+    x, y = grid(s)
+    X, Y = np.meshgrid(x, y)
+    area = area & np.isfinite(res)
+    mid = np.full(res.shape, np.nan, np.float32)
+    J = n_terms(n_max)
+    if area.sum() < J * 10:
+        return {}, mid
+    rr, cc = subsample(area, 200_000)
+    rho = np.hypot(X[rr, cc] - xc, Y[rr, cc] - yc) / a
+    th = np.arctan2(Y[rr, cc] - yc, X[rr, cc] - xc)
+    Z = np.stack([zernike(j, rho, th) for j in range(1, J + 1)], axis=1)
+    coef = np.linalg.lstsq(Z, res[rr, cc].astype(np.float64), rcond=None)[0]
+    rho_all = np.hypot(X[area] - xc, Y[area] - yc) / a
+    th_all = np.arctan2(Y[area] - yc, X[area] - xc)
+    fit = np.zeros(rho_all.shape)
+    for j in range(1, J + 1):
+        fit += coef[j - 1] * zernike(j, rho_all, th_all)
+    mid[area] = res[area] - fit
+    return {j: float(coef[j - 1]) for j in range(1, J + 1)}, mid
+
+
+def zernike_mag(zc, *js):
+    """Combined magnitude of the Zernike terms `js` (e.g. 5, 6: astigmatism), NaN without terms."""
+    return float(np.sqrt(sum(zc.get(j, np.nan) ** 2 for j in js))) if zc else np.nan
+
+
+def rms(a):
+    ok = np.isfinite(a)
+    return float(np.sqrt(np.mean(a[ok].astype(np.float64) ** 2))) if ok.any() else np.nan
+
+
+def pv(a):
+    """Peak to valley between the 0.1 and 99.9 percentiles (single pixels left out)."""
+    ok = np.isfinite(a)
+    return float(np.diff(np.percentile(a[ok], [0.1, 99.9]))[0]) if ok.any() else np.nan
 
 
 def tile_periods(res, sx, sy, ranges, highpass_um=150):
@@ -278,8 +319,10 @@ def step_lens(s, cfg):
     ny, nx = z.shape
     zs = smooth(np.where(s["reliable"], z, np.nan), 1)
     r_img = radius_map(s, nx * s["sx"] / 2, ny * s["sy"] / 2)
-    # (NaN excluded: argmax would return the first NaN, e.g. a defect near the apex)
-    central = np.where((r_img < lc["rim_search_um"][0]) & np.isfinite(zs), zs, -np.inf)
+    # (NaN excluded: argmax would return the first NaN, e.g. a defect near the apex). With apex_smooth_um
+    # the apex is found on a smoother map, so a tall particle on the dome isn't taken for it (P2)
+    za = smooth(zs, lc["apex_smooth_um"] / min(s["sx"], s["sy"])) if lc.get("apex_smooth_um") else zs
+    central = np.where((r_img < lc["rim_search_um"][0]) & np.isfinite(za), za, -np.inf)
     iy, ix = np.unravel_index(np.argmax(central), z.shape)
     x, y = grid(s)
     cx0, cy0 = x[ix], y[iy]
@@ -341,7 +384,8 @@ def step_sphere(s, cfg):
 
 def step_shape(s, cfg):
     if s["sphere"] is None:
-        return {"residual": np.full(s["z"].shape, np.nan, np.float32), "zernike": {}, "midfreq": None}
+        return {"residual": np.full(s["z"].shape, np.nan, np.float32), "zernike": {}, "midfreq": None,
+                "compare_area": np.zeros(s["z"].shape, bool)}
     xc, yc, zc, R = s["sphere"]
     x, y = grid(s)
     X, Y = np.meshgrid(x, y)
@@ -350,21 +394,8 @@ def step_shape(s, cfg):
     res[area] = (np.sqrt((X[area] - xc) ** 2 + (Y[area] - yc) ** 2 + (s["z"][area] - zc) ** 2) - R) * 1000
     res[area] -= np.nanmean(res[area])
     # Zernike terms over the unit disk of the aperture
-    a = s["aperture"]
-    J = n_terms(cfg["zernike"]["n_max"])
-    rr, cc = subsample(area, 200_000)
-    rho = np.hypot(X[rr, cc] - xc, Y[rr, cc] - yc) / a
-    th = np.arctan2(Y[rr, cc] - yc, X[rr, cc] - xc)
-    Z = np.stack([zernike(j, rho, th) for j in range(1, J + 1)], axis=1)
-    coef = np.linalg.lstsq(Z, res[rr, cc].astype(np.float64), rcond=None)[0]
-    rho_all = np.hypot(X[area] - xc, Y[area] - yc) / a
-    th_all = np.arctan2(Y[area] - yc, X[area] - xc)
-    fit = np.zeros(rho_all.shape)
-    for j in range(1, J + 1):
-        fit += coef[j - 1] * zernike(j, rho_all, th_all)
-    mid = np.full(res.shape, np.nan, np.float32)
-    mid[area] = res[area] - fit
-    return {"residual": res, "zernike": {j: float(coef[j - 1]) for j in range(1, J + 1)}, "midfreq": mid}
+    zc, mid = zernike_split(s, res, area, xc, yc, s["aperture"], cfg["zernike"]["n_max"])
+    return {"residual": res, "zernike": zc, "midfreq": mid, "compare_area": area}
 
 
 def step_stitching(s, cfg):
@@ -446,54 +477,54 @@ def step_defects(s, cfg):
     return {"defect_lab": lab, "objects": objects, "tophat": tophat, "blackhat": blackhat}
 
 
-def build_analysis(s, cfg):
-    area = s["fit_area"]
-    res = s["residual"]
+def residual_range(res, cfg):
     ok = np.isfinite(res)
     rng = cfg["output"]["residual_range_nm"] or (float(np.percentile(np.abs(res[ok]), 99)) if ok.any() else 1.0)
+    return max(rng, 1.0)
+
+
+def build_analysis(s, cfg, lines, plots, draw=None):
+    """The result (residual map with the rim and aperture circles, `draw`(img) adding more) with
+    `lines` of text written on it and the `plots` image."""
+    area = s["fit_area"]
+    res = s["residual"]
+    rng = residual_range(res, cfg)
     base = (gray01(s["z"]) * 0.6).astype(np.uint8)
-    img = residual_rgb(res, base, max(rng, 1.0))
+    img = residual_rgb(res, base, rng)
     if np.isfinite(s["rim_radius"]):
         cx, cy = s["rim_centre"]
         circle(img, s, cx, cy, s["rim_radius"], (0, 200, 0), 1)
         circle(img, s, cx, cy, s["aperture"], (255, 200, 0), 1)
+    if draw is not None:
+        draw(img)
     reg = region(area)
     zero = np.zeros(area.shape, bool)
     a = Analysis(s["name"], s["rgb"], reg, area, zero, zero, s["defect_lab"], s["objects"],
                  um_per_px=(s["sx"] + s["sy"]) / 2, classes=CLASSES, result_rgb=img)
-    m = s["metrics_row"]
 
     def annotate(bgr):
-        lines = [f"R {m['roc_um'] / 1000:.4f} mm  ({m['roc_dev_pct']:+.2f}% vs nominal)",
-                 f"residual rms {m['residual_rms_nm']:.0f} nm, colour scale +-{rng:.0f} nm",
-                 f"astig {m['astig_nm']:.0f}  coma {m['coma_nm']:.0f}  spherical {m['spherical_nm']:.0f} nm",
-                 f"stitching {m['stitch_rms_nm']:.0f} nm rms"]
         y = bgr.shape[0] - 12 - 22 * (len(lines) - 1)
         for t in lines:
             report.outlined_text(bgr, t, (10, y))
             y += 22
 
     a.annotate = annotate
-    a.plots = plots_rgb(s, cfg)
+    a.plots = plots
     return a
 
 
-def image_metrics(s, cfg):
+def common_metrics(s, cfg):
+    """The results.csv columns every 3D analysis has: calibration, leveling, the lens rim, the
+    residual (s["residual"], on s["fit_area"]) and its Zernike terms, stitching and defects."""
     zc = s["zernike"]
-    mag = lambda *js: float(np.sqrt(sum(zc.get(j, np.nan) ** 2 for j in js))) if zc else np.nan
     res = s["residual"]
-    ok = np.isfinite(res)
-    sph = s["sphere"]
-    R = sph[3] if sph else np.nan
-    nominal = cfg["nominal_roc_um"]
-    curve = {f"roc_{int(round(f * 100))}pct": rv for f, rv in s["roc_curve"]}
-    spread = [rv for f, rv in s["roc_curve"] if f >= 0.3 and np.isfinite(rv)]
     objs = s["objects"]
     heights = [o["height_nm"] for o in objs if o["class"] == "bump"]
     depths = [-o["height_nm"] for o in objs if o["class"] == "pit"]
     st = s["stitch"]
     cal = s["cal"]
     J = n_terms(cfg["zernike"]["n_max"])
+    disk = np.where(s["fit_area"], res, np.nan)
     return {
         "image": s["name"],
         "um_per_px": (s["sx"] + s["sy"]) / 2,
@@ -504,16 +535,13 @@ def image_metrics(s, cfg):
         "aperture_um": 2 * s["aperture"],
         "valid_pct": 100.0 * s["fit_area"].sum() / max(1, (radius_map(s, *s["rim_centre"]) < s["aperture"]).sum())
         if np.isfinite(s["aperture"]) else np.nan,
-        "roc_mm": R / 1000, "roc_um": R, "roc_dev_pct": 100.0 * (R - nominal) / nominal,
-        **curve,
-        "roc_spread_pct": 100.0 * (max(spread) - min(spread)) / nominal if spread else np.nan,
-        "conic_roc_um": s["conic"][0], "conic_k": s["conic"][1],
-        "residual_rms_nm": float(np.sqrt(np.mean(res[ok] ** 2))) if ok.any() else np.nan,
-        "residual_pv_nm": float(np.diff(np.percentile(res[ok], [0.1, 99.9]))[0]) if ok.any() else np.nan,
-        "astig_nm": mag(5, 6), "astig_angle_deg": float(np.degrees(np.arctan2(zc[5], zc[6])) / 2) if zc else np.nan,
-        "coma_nm": mag(7, 8), "trefoil_nm": mag(9, 10), "spherical_nm": abs(zc.get(11, np.nan)) if zc else np.nan,
-        "lowfreq_rms_nm": mag(*range(5, J + 1)),
-        "midfreq_rms_nm": float(np.sqrt(np.nanmean(s["midfreq"] ** 2))) if s["midfreq"] is not None else np.nan,
+        "residual_rms_nm": rms(disk), "residual_pv_nm": pv(disk),
+        "astig_nm": zernike_mag(zc, 5, 6),
+        "astig_angle_deg": float(np.degrees(np.arctan2(zc[5], zc[6])) / 2) if zc else np.nan,
+        "coma_nm": zernike_mag(zc, 7, 8), "trefoil_nm": zernike_mag(zc, 9, 10),
+        "spherical_nm": abs(zc.get(11, np.nan)) if zc else np.nan,
+        "lowfreq_rms_nm": zernike_mag(zc, *range(5, J + 1)),
+        "midfreq_rms_nm": rms(s["midfreq"]) if s["midfreq"] is not None else np.nan,
         "stitch_rms_nm": st["rms_nm"] if st else np.nan,
         "stitch_period_x_um": st["period_um"][0] if st else np.nan,
         "stitch_period_y_um": st["period_um"][1] if st else np.nan,
@@ -524,10 +552,54 @@ def image_metrics(s, cfg):
     }
 
 
+def image_metrics(s, cfg):
+    sph = s["sphere"]
+    R = sph[3] if sph else np.nan
+    nominal = cfg["nominal_roc_um"]
+    curve = {f"roc_{int(round(f * 100))}pct": rv for f, rv in s["roc_curve"]}
+    spread = [rv for f, rv in s["roc_curve"] if f >= 0.3 and np.isfinite(rv)]
+    m = common_metrics(s, cfg)
+    head = {k: m.pop(k) for k in list(m)[:list(m).index("residual_rms_nm")]}
+    return {
+        **head,
+        "roc_mm": R / 1000, "roc_um": R, "roc_dev_pct": 100.0 * (R - nominal) / nominal,
+        **curve,
+        "roc_spread_pct": 100.0 * (max(spread) - min(spread)) / nominal if spread else np.nan,
+        "conic_roc_um": s["conic"][0], "conic_k": s["conic"][1],
+        **m,
+    }
+
+
+def annotation_lines(s, cfg):
+    m = s["metrics_row"]
+    lines = [f"R {m['roc_um'] / 1000:.4f} mm  ({m['roc_dev_pct']:+.2f}% vs nominal)",
+             f"residual rms {m['residual_rms_nm']:.0f} nm, colour scale +-{residual_range(s['residual'], cfg):.0f} nm",
+             f"astig {m['astig_nm']:.0f}  coma {m['coma_nm']:.0f}  spherical {m['spherical_nm']:.0f} nm",
+             f"stitching {m['stitch_rms_nm']:.0f} nm rms"]
+    return lines + master.annotation_lines(m, "d_roc_pct", "R")
+
+
+def step_master(s, cfg):
+    return master.step(s, cfg, STEPS, image_metrics)
+
+
+def master_lines(s, cfg, rm):
+    """The plate's R and shape next to the master's (tuning GUI)."""
+    if not s["sphere"]:
+        return []
+    R, mR = s["sphere"][3], rm.get("roc_um", np.nan)
+    return [f"R {R:.1f} um, master {mR:.1f} um: {R - mR:+.1f} um ({100 * (R - mR) / mR:+.3f}%)",
+            f"Conic k {s['conic'][1]:+.3f}, master {rm.get('conic_k', np.nan):+.3f}; sag {s['sag']:.2f} um, "
+            f"master {rm.get('sag_um', np.nan):.2f} um",
+            f"Master residual to its sphere {rm.get('residual_rms_nm', np.nan):.0f} nm rms, astig "
+            f"{rm.get('astig_nm', np.nan):.0f}, coma {rm.get('coma_nm', np.nan):.0f} nm"]
+
+
 def step_metrics(s, cfg):
     m = image_metrics(s, cfg)
+    m.update(master.metrics(s, cfg, m, MASTER_DELTAS))
     s2 = {**s, "metrics_row": m}
-    return {"metrics": m, "analysis": build_analysis(s2, cfg)}
+    return {"metrics": m, "analysis": build_analysis(s2, cfg, annotation_lines(s2, cfg), plots_rgb(s2, cfg))}
 
 
 STEPS = [
@@ -538,7 +610,22 @@ STEPS = [
     ("shape", step_shape),
     ("stitching", step_stitching),
     ("defects", step_defects),
+    ("master", step_master),
     ("metrics", step_metrics),
+]
+
+# Compared with the master scan of the same device (see master.py): (results column, source column, kind)
+MASTER_DELTAS = [
+    ("master_roc_um", "roc_um", "value"),
+    ("d_roc_um", "roc_um", "diff"),
+    ("d_roc_pct", "roc_um", "pct"),
+    ("d_conic_k", "conic_k", "diff"),
+    ("d_sag_um", "sag_um", "diff"),
+    ("d_lens_diameter_um", "lens_diameter_um", "diff"),
+    ("d_residual_rms_nm", "residual_rms_nm", "diff"),
+    ("d_astig_nm", "astig_nm", "diff"),
+    ("d_coma_nm", "coma_nm", "diff"),
+    ("d_spherical_nm", "spherical_nm", "diff"),
 ]
 
 METRICS = [
@@ -555,39 +642,29 @@ METRICS = [
     Metric("bump_count", "Bumps", 30, 60, 1),
     Metric("pit_count", "Pits", 45, 70, 1),
     Metric("defect_max_nm", "Largest bump / pit [nm]", 10000, 25000, 500),
+    Metric("d_roc_pct", "|R change vs master| [%]", 6, 8, 0.1, abs=True, enabled=False),
+    *master.METRICS,
 ]
 
 
 # ---------------------------------------------------------------- plots
 
-def plots_rgb(s, cfg):
-    """R vs aperture, radial residual profile, Zernike terms and the stitch-tile pattern, as one image."""
-    fig = Figure(figsize=(12, 8), dpi=90)
-    ax = fig.subplots(2, 2)
-    nominal = cfg["nominal_roc_um"] / 1000
-    curve = [(f, rv) for f, rv in s["roc_curve"] if np.isfinite(rv)]
-    a = ax[0, 0]
-    if curve:
-        f, rv = zip(*curve)
-        a.plot(np.array(f) * 100, np.array(rv) / 1000, "o-", label="fitted R")
-    a.axhline(nominal, color="k", ls="--", lw=1, label=f"nominal {nominal:.3f} mm")
-    if s["sphere"]:
-        a.axhline(s["sphere"][3] / 1000, color="C3", lw=1, label=f"R at {cfg['sphere']['fit_frac']:.0%}: "
-                                                                    f"{s['sphere'][3] / 1000:.4f} mm")
-    a.set_xlabel("fitted aperture [% of aperture radius]")
-    a.set_ylabel("R [mm]")
-    a.set_title("Radius of curvature vs fitted aperture")
-    outer = [rv / 1000 for f, rv in curve if f >= 0.3]   # small apertures scatter a lot: keep them off the scale
-    lo, hi = min(outer + [nominal]), max(outer + [nominal])
-    pad = max((hi - lo) * 0.3, nominal * 0.002)
-    a.set_ylim(lo - pad, hi + pad)
-    a.legend(fontsize=8)
-    a.grid(alpha=0.3)
+def plot_grid(s, rows=2, cols=2):
+    """Figure with rows x cols panels, one more column for the master comparison if there is one."""
+    extra = s.get("master_cmp") is not None
+    fig = Figure(figsize=(6 * (cols + extra), 4 * rows), dpi=90)
+    ax = fig.subplots(rows, cols + extra, squeeze=False)
+    if extra:
+        master.panel_diff(fig, ax[0, cols], s)
+        master.panel_profile(ax[1, cols], s)
+    return fig, ax
 
-    a = ax[0, 1]
+
+def panel_radial(a, s, cx, cy, label="residual"):
+    """Residual (nm) vs distance from (cx, cy): mean and spread around each circle."""
     res = s["residual"]
-    if s["sphere"] is not None and np.isfinite(res).any():
-        r = radius_map(s, s["sphere"][0], s["sphere"][1])
+    if np.isfinite(res).any() and np.isfinite(s["aperture"]):
+        r = radius_map(s, cx, cy)
         ok = np.isfinite(res)
         edges = np.arange(0, s["aperture"] + 25, 25)
         idx = np.digitize(r[ok], edges)
@@ -599,11 +676,12 @@ def plots_rgb(s, cfg):
         a.axhline(0, color="k", lw=0.8)
         a.legend(fontsize=8)
     a.set_xlabel("distance from the lens centre [um]")
-    a.set_ylabel("residual to sphere [nm]")
+    a.set_ylabel(f"{label} [nm]")
     a.set_title("Radial residual profile")
     a.grid(alpha=0.3)
 
-    a = ax[1, 0]
+
+def panel_zernike(a, s):
     zc = s["zernike"]
     if zc:
         js = [j for j in zc if j >= 5]
@@ -614,7 +692,8 @@ def plots_rgb(s, cfg):
     a.set_ylabel("rms [nm]")
     a.set_title("Zernike terms of the residual (Noll; piston, tilt, focus left out)")
 
-    a = ax[1, 1]
+
+def panel_stitch(fig, a, s):
     st = s.get("stitch")
     if st:
         v = np.max(np.abs(st["pattern"])) or 1
@@ -626,6 +705,44 @@ def plots_rgb(s, cfg):
         a.set_xlabel("um")
     else:
         a.set_title("Stitch tile: not found")
+
+
+def panel_roc(a, s, cfg):
+    nominal = cfg["nominal_roc_um"] / 1000
+    curve = [(f, rv) for f, rv in s["roc_curve"] if np.isfinite(rv)]
+    if curve:
+        f, rv = zip(*curve)
+        a.plot(np.array(f) * 100, np.array(rv) / 1000, "o-", label="fitted R")
+    a.axhline(nominal, color="k", ls="--", lw=1, label=f"nominal {nominal:.3f} mm")
+    if s["sphere"]:
+        a.axhline(s["sphere"][3] / 1000, color="C3", lw=1, label=f"R at {cfg['sphere']['fit_frac']:.0%}: "
+                                                                    f"{s['sphere'][3] / 1000:.4f} mm")
+    refs = []
+    ref = s.get("master_ref")
+    if ref is not None and np.isfinite(ref["metrics"].get("roc_um", np.nan)):
+        rm = ref["metrics"]["roc_um"] / 1000
+        a.axhline(rm, color="C2", ls=":", lw=1.5, label=f"master {ref['name']}: {rm:.4f} mm")
+        refs.append(rm)
+    a.set_xlabel("fitted aperture [% of aperture radius]")
+    a.set_ylabel("R [mm]")
+    a.set_title("Radius of curvature vs fitted aperture")
+    outer = [rv / 1000 for f, rv in curve if f >= 0.3]   # small apertures scatter a lot: keep them off the scale
+    lo, hi = min(outer + [nominal] + refs), max(outer + [nominal] + refs)
+    pad = max((hi - lo) * 0.3, nominal * 0.002)
+    a.set_ylim(lo - pad, hi + pad)
+    a.legend(fontsize=8)
+    a.grid(alpha=0.3)
+
+
+def plots_rgb(s, cfg):
+    """R vs aperture, radial residual profile, Zernike terms and the stitch-tile pattern (and the
+    difference to the master scan), as one image."""
+    fig, ax = plot_grid(s)
+    panel_roc(ax[0, 0], s, cfg)
+    if s["sphere"] is not None:
+        panel_radial(ax[0, 1], s, s["sphere"][0], s["sphere"][1], "residual to sphere")
+    panel_zernike(ax[1, 0], s)
+    panel_stitch(fig, ax[1, 1], s)
     fig.suptitle(s["name"])
     fig.tight_layout()
     return figure_rgb(fig)
@@ -831,7 +948,8 @@ def i_metrics(s, cfg):
         "roc_um", "roc_dev_pct", "roc_spread_pct", "conic_roc_um", "conic_k", "lens_diameter_um",
         "rim_roundness_um", "sag_um", "residual_rms_nm", "residual_pv_nm", "astig_nm", "coma_nm", "trefoil_nm",
         "spherical_nm", "midfreq_rms_nm", "stitch_rms_nm", "bump_count", "pit_count", "defect_max_nm",
-        "tilt_x_pct", "tilt_y_pct", "corner_rms_um", "cal_source"])
+        "tilt_x_pct", "tilt_y_pct", "corner_rms_um", "cal_source", *master.SUMMARY_COLUMNS,
+        "master_roc_um", "d_roc_um", "d_roc_pct", "d_conic_k", "d_sag_um", "d_residual_rms_nm", "d_astig_nm"])
 
 
 def step_ui():
@@ -921,6 +1039,7 @@ def step_ui():
             {"Defects": v_defects,
              "Local height (top-hat)": v_tophat},
             i_defects),
+        master.step_ui("lens", "R, conic, sag and the Zernike terms", master_lines),
         StepUI(
             "metrics", "Results",
             "Per-lens numbers, as written to results.csv by 'Run on all images'. The result image shows "

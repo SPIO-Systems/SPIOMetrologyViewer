@@ -947,6 +947,8 @@ def new_project(root):
         "units": ("Units (devices) per wafer", str(tpl.units or "")),
         "roc": ("Lens: nominal radius of curvature [um]", str(tpl.design["lens"].get("nominal_roc_um", ""))),
         "mirror": ("Mirror: width, height [um]", ", ".join(str(v) for v in tpl.design["mirror"].get("size_um", []))),
+        "oap": ("P2 off-axis parabola: Xof [um], Pf [um], theta [rad]",
+                ", ".join(str(tpl.design["oap"].get(k, "")) for k in ("xof_um", "pf_um", "theta_rad"))),
         "aperture": ("P1 aperture: width, length [um]", ", ".join(str(v) for v in tpl.design["aperture"].get("size_um", []))),
         "slit": ("P1 slit: width, length [um]", ", ".join(str(v) for v in tpl.design["slit"].get("size_um", []))),
         "p5_mirror": ("P5 mirror: width, length [um]", ", ".join(str(v) for v in tpl.design["p5_mirror"].get("size_um", []))),
@@ -982,11 +984,15 @@ def new_project(root):
                 units = vars_["units"].get().strip()
                 size = lambda key: [float(v) for v in vars_[key].get().replace(",", " ").split()] or None
                 roc = vars_["roc"].get().strip()
+                oap = [float(v) for v in vars_["oap"].get().replace(",", " ").split()]
+                if oap and len(oap) != 3:
+                    raise ValueError("The off-axis parabola needs three values: Xof, Pf, theta.")
                 workspace.create_project(folder, name, metrology)
                 project.save_design(folder, vars_["description"].get().strip(),
                                     [p.strip() for p in vars_["plates"].get().split(",") if p.strip()],
                                     int(units) if units else None,
                                     {"lens": {"nominal_roc_um": float(roc) if roc else None},
+                                     "oap": dict(zip(("xof_um", "pf_um", "theta_rad"), oap)),
                                      **{k: {"size_um": size(k)} for k in ("mirror", "aperture", "slit", "p5_mirror")}})
             workspace.register_project(name, folder)
             workspace.save_settings(project=name)

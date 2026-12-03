@@ -13,6 +13,9 @@
 #                `images` counts as a wafer (min_images is not checked; optional, default false)
 #   legacy:      wafers listed as legacy in project.yaml: "skip" (default; listed and browsable, not
 #                analysed) or "only" (only they are analysed, e.g. with the parameters of their old layout)
+#   master:      3D profiles: the measurement type ("plate/type") of the master the plate is replicated
+#                from; every scan is compared with the master scan of the same device (see
+#                spiometrologyviewer/master.py), analysed with the plate's parameters
 # config, tolerances, output and positions are relative to this file.
 
 P1:
@@ -50,6 +53,19 @@ P2:
     tolerances: tolerances/P2_with_mirror.yaml
     output: output/P2/WithMirrorLegacy
     legacy: only
+  3D profile:       # the same LEXT scans as "With mirror": the off-axis parabola's shape
+    images: P2/*/coat*
+    config: configs/P2_3d.yaml
+    tolerances: tolerances/P2_3d.yaml
+    output: output/P2/3D
+    master: M2/3D profile
+
+M2:
+  3D profile:   # Master 2 LEXT 3D scans (one folder of 33 scans)
+    images: Master2/*
+    config: configs/M2_3d.yaml
+    tolerances: tolerances/M2_3d.yaml
+    output: output/M2/3D
 
 P3:
   Alignment:
@@ -75,6 +91,14 @@ P4:
     config: configs/P4_3d.yaml
     tolerances: tolerances/P4_3d.yaml
     output: output/P4/3D
+    master: M4/3D profile
+
+M4:
+  3D profile:   # Master 4 LEXT 3D scans
+    images: Master4/*
+    config: configs/M4_3d.yaml
+    tolerances: tolerances/M4_3d.yaml
+    output: output/M4/3D
 
 P5:
   Mirror:       # one image per timestamped subfolder of the wafer folder

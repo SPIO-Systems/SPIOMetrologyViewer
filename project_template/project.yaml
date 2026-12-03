@@ -3,7 +3,7 @@
 name: NEW_PROJECT
 description: ""
 measurements: ..                 # metrology folder (one subfolder per plate), relative to this folder
-plates: [P1, P2, P3, P4, P5, Full Stack]   # plate tabs in this order; a plate without measurement types gets a Browse tab
+plates: [P1, P2, M2, P3, P4, M4, P5, Full Stack]   # plate tabs in this order; a plate without measurement types gets a Browse tab
 
 wafer:
   units: 33                      # devices per wafer (rows of the position map)
@@ -13,7 +13,11 @@ wafer:
 lens:
   nominal_roc_um: 16198          # design radius of curvature of the lenses (P4 3D profile)
 mirror:
-  size_um: [1213, 1630]          # mirror width, height (P2 with mirror)
+  size_um: [1213, 1630]          # mirror width, height (P2 with mirror; the mirror rectangle of the P2 3D profile)
+oap:                             # off-axis parabola of the P2 mirrors (P2 3D profile, see spiometrologyviewer/oap3d.py)
+  xof_um: 2411.54                # off-axis distance Xof
+  pf_um: 3507.72                 # focal length Pf
+  theta_rad: -0.32914            # off-axis angle theta
 aperture:
   size_um: [197, 671]            # aperture width, length (P1 aperture)
 slit:

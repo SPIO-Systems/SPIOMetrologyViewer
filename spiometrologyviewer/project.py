@@ -4,7 +4,7 @@
     measurements   the metrology folder (one subfolder per plate), relative to the project folder
     plates         plate tabs in order; a plate without measurement types gets a Browse tab
     wafer          units per wafer and the device position map
-    lens, mirror, aperture, slit, p5_mirror, full_stack   design values, filled into the configs of the analyses that use them (DESIGN)
+    lens, mirror, oap, aperture, slit, p5_mirror, full_stack   design values, filled into the configs of the analyses that use them (DESIGN)
     legacy         per plate, wafers scanned before the current folder layout (see measurements.py)
     spectrometer   where the spectrometer characterizations are and how their IDs name the stack and unit
                    (see performance.py)
@@ -26,7 +26,10 @@ FILE = "project.yaml"
 # locked in the step-by-step tuning.
 DESIGN = {
     ("lens", "nominal_roc_um"): {"lens3d": ("nominal_roc_um",)},
-    ("mirror", "size_um"): {"mirror": ("mirror", "size_um")},
+    ("mirror", "size_um"): {"mirror": ("mirror", "size_um"), "oap3d": ("oap", "mirror_size_um")},
+    ("oap", "xof_um"): {"oap3d": ("oap", "xof_um")},
+    ("oap", "pf_um"): {"oap3d": ("oap", "pf_um")},
+    ("oap", "theta_rad"): {"oap3d": ("oap", "theta_rad")},
     ("aperture", "size_um"): {"p1_aperture": ("opening", "size_um")},
     ("slit", "size_um"): {"p1_slit": ("opening", "size_um")},
     ("p5_mirror", "size_um"): {"p5_mirror": ("mirror", "size_um")},

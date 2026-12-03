@@ -1,0 +1,75 @@
+# P2 3D profile: shape of the off-axis parabolic mirrors from LEXT 3D microscope scans (.lext, one
+# stitched scan per mirror, in the coated subfolder of a wafer folder).
+# See spiometrologyviewer/oap3d.py. Lengths in um, residual heights in nm.
+analysis: "oap3d"
+
+input:
+  image_glob: "*_G001.lext"   # one scan per device (the .tiff next to it is the intensity, exported)
+  min_images: 10              # a folder holding at least this many of them directly is one wafer
+
+# Calibration factors on top of the scan's own scale. A LEXT CSV export in the wafer folder (with
+# "X Calibration" in its header) takes precedence; these are used when there is none.
+calibration:
+  x_pct: 100.0
+  y_pct: 100.0
+  z_pct: 100.0
+
+bin_px: 4                 # blocks of n x n pixels are averaged (0.625 um pixels -> 2.5 um)
+
+noise:
+  max_step_um: 2.0        # a pixel further than this from the median of its 3 x 3 neighbours is unreliable
+
+level:
+  corner_radius_um: 1250  # surface beyond this distance from the scan centre = corners (the dome's recess ends at ~1100)
+  clip_sigma: 3.0         # corner points further off the plane than this are dropped (dirt, rim noise)
+
+lens:                     # the dome
+  rim_search_um: [750, 1150]   # the rim (bottom of the recess around the dome) is searched this far from the apex
+  edge_margin_um: 100     # the analysed disk ends this far inside the rim (steep, noisy)
+  apex_exclude_um: 0      # radius around the apex left out of the fits, 0 = none
+  apex_smooth_um: 50      # the apex (start of the rim search) is the highest point after this much smoothing:
+                          # particles of up to 40 um height sit on some domes
+
+oap:                      # the off-axis parabola (oap3d.oap_sag)
+  xof_um: 2411.54         # design: off-axis distance (project.yaml oap: wins)
+  pf_um: 3507.72          # design: focal length
+  theta_rad: -0.32914     # design: off-axis angle
+  mirror_size_um: [1213, 1630]   # mirror rectangle width (x), height (y), centred on the dome (project.yaml mirror: wins)
+  rect_from: "intensity"  # "intensity": placed on the coated mirror in the laser intensity (bright), if found;
+                          # "rim": centred on the dome's rim (the masters are not coated)
+  mirror_size_tol_pct: 15 # the bright patch counts as the mirror if its size is this close to mirror_size_um
+  mirror_angle_deg: 0.0   # rotation of the mirror rectangle when it isn't found in the intensity
+  rect_rim_margin_um: 30  # the rectangle's corners are cut this far inside the rim
+  fit_frac: 0.9           # fitted within this fraction of the analysed disk's radius
+  fit_in_rect: false      # fit within the mirror rectangle only (else the disk: coated and bare parts)
+  rotation_deg: 0.0       # start for the in-plane rotation (0: off-axis direction along x)
+  rotation_search: false  # also start from 7 more rotations, 45 degrees apart (the replicas keep the
+                          # master's orientation, within +-3 degrees on 17013_2: the search only finds wrong minima)
+  free_xof: false         # fit Xof too in the free fit (nearly the same as a shift of the vertex)
+  fit_tilt: false         # fit a tilt with the pose (the map is leveled on the corners; a tilt is nearly a shift)
+  robust_um: 0.5          # points further off the surface than this count less (dirt, defects)
+  max_points: 60000       # points used in the fits
+
+zernike:
+  n_max: 6                # Zernike terms up to this radial order (n = 6: 28 terms)
+
+stitching:
+  period_um: 0            # tile period; 0 = from the scan's matl.omp2info, or searched
+  bins: 48                # bins per tile period when folding
+  remove: false           # subtract the mean tile pattern before looking for defects (partial model: off)
+
+defect:
+  window_um: 60           # bumps / pits smaller than this; broader deviations are shape
+  min_height_nm: 150
+  min_area_um2: 50
+
+master:                   # comparison with the master scan of the same device (measurements.yaml master:)
+  fit_rotation: true      # turn the master onto the plate
+  fit_scale: true         # height scale plate / master (below 100 %: the plate is flatter)
+  fit_tilt: false         # remove a tilt between them (else it stays in the difference)
+  flip: "none"            # "x" / "y": the master is mirrored on the plate along this axis
+
+output:
+  residual_range_nm: 0    # colour scale of the residual map, +-; 0 = automatic (99th percentile)
+  thumb_px: 256
+  crop_px: 96

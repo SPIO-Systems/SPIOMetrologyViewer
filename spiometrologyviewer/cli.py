@@ -94,6 +94,8 @@ def run_batch(images, out, cfg, crops=True, progress=print, tuning_name=None, te
         progress(f"[{n}/{len(paths)}] {a.name}: "
                  + (f"dirt {dirt:.2f}%  " if dirt is not None else "")
                  + (f"R {m['roc_um'] / 1000:.4f} mm  " if "roc_um" in m else "")
+                 + (f"Pf {m['oap_pf_um']:.1f} um  rot {m['oap_rot_deg']:+.2f} deg  " if "oap_pf_um" in m else "")
+                 + (f"vs {m['master_image']}: {m['to_master_rms_nm']:.0f} nm rms  " if m.get("master_image") else "")
                  + (f"{m['width_um']:.1f} x {m['length_um']:.1f} um  " if "length_um" in m else "")
                  + (f"stack {m['stack_px']:.0f} px, {m['missing_layers']} layers missing  " if "stack_px" in m else "")
                  + " ".join(f"{c}={k}" for c, k in sorted(counts.items()))

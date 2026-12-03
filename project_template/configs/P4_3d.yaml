@@ -45,6 +45,12 @@ defect:
   min_height_nm: 150
   min_area_um2: 50
 
+master:                   # comparison with the master scan of the same device (measurements.yaml master:)
+  fit_rotation: false     # turn the master onto the plate (a sphere has no direction: off)
+  fit_scale: true         # height scale plate / master (below 100 %: the plate is flatter)
+  fit_tilt: false         # remove a tilt between them (else it stays in the difference)
+  flip: "none"            # "x" / "y": the master is mirrored on the plate along this axis
+
 output:
   residual_range_nm: 0    # colour scale of the residual map, +-; 0 = automatic (99th percentile)
   thumb_px: 256
