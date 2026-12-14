@@ -4,10 +4,12 @@
     measurements   the metrology folder (one subfolder per plate), relative to the project folder
     plates         plate tabs in order; a plate without measurement types gets a Browse tab
     wafer          units per wafer and the device position map
-    lens, mirror, aperture, slit, p5_mirror, full_stack   design values, filled into the configs of the analyses that use them (DESIGN)
+    lens, mirror, oap, aperture, slit, p5_mirror, full_stack   design values, filled into the configs of the analyses that use them (DESIGN)
     legacy         per plate, wafers scanned before the current folder layout (see measurements.py)
     confocal       confocal height / thickness maps (ZaberControl .xlsx files, see confocal.py): their
                    folder, the offset to the device position map, templates and the plates showing them
+    spectrometer   where the spectrometer characterizations are and how their IDs name the stack and unit
+                   (see performance.py)
 
 A project folder without project.yaml (a workspace from before projects) is read with defaults: the
 metrology folder is the project folder, and the plates are those in measurements.yaml.
@@ -23,10 +25,16 @@ from . import workspace
 FILE = "project.yaml"
 
 # Design value in project.yaml -> {analysis: config path}. These win over the config, and are shown
-# locked in the step-by-step tuning.
+# locked in the step-by-step tuning. "<analysis>@master" applies to master types only (a type other
+# types name as their `master:` in measurements.yaml), over the plain entry: the P4 master was made
+# with a smaller R than the replicas, which grow by the polymer's shrinkage while curing.
 DESIGN = {
     ("lens", "nominal_roc_um"): {"lens3d": ("nominal_roc_um",)},
-    ("mirror", "size_um"): {"mirror": ("mirror", "size_um")},
+    ("lens", "master_roc_um"): {"lens3d@master": ("nominal_roc_um",)},
+    ("mirror", "size_um"): {"mirror": ("mirror", "size_um"), "oap3d": ("oap", "mirror_size_um")},
+    ("oap", "xof_um"): {"oap3d": ("oap", "xof_um")},
+    ("oap", "pf_um"): {"oap3d": ("oap", "pf_um")},
+    ("oap", "theta_rad"): {"oap3d": ("oap", "theta_rad")},
     ("aperture", "size_um"): {"p1_aperture": ("opening", "size_um")},
     ("slit", "size_um"): {"p1_slit": ("opening", "size_um")},
     ("p5_mirror", "size_um"): {"p5_mirror": ("mirror", "size_um")},
@@ -56,23 +64,25 @@ class Project:
     design: dict = field(default_factory=dict)   # {"lens": {...}, "mirror": {...}}
     legacy: dict = field(default_factory=dict)   # {plate: {wafer, ...}}
     confocal: dict = field(default_factory=dict)  # project.yaml `confocal:` with defaults (CONFOCAL)
+    spectrometer: dict = field(default_factory=dict)   # {"data": Path or None, "id_pattern": regex}
 
     def is_legacy(self, plate, wafer):
         return wafer in self.legacy.get(plate, ())
 
-    def design_paths(self, analysis):
-        """{config path: value} that project.yaml sets for `analysis`."""
+    def design_paths(self, analysis, master=False):
+        """{config path: value} that project.yaml sets for `analysis` (of a master type: `master`)."""
         found = {}
-        for (section, key), targets in DESIGN.items():
-            value = self.design.get(section, {}).get(key)
-            if value is not None and analysis in targets:
-                found[targets[analysis]] = value
+        for target in [analysis] + ([f"{analysis}@master"] if master else []):
+            for (section, key), targets in DESIGN.items():
+                value = self.design.get(section, {}).get(key)
+                if value is not None and target in targets:
+                    found[targets[target]] = value
         return found
 
-    def overlay(self, cfg, analysis):
+    def overlay(self, cfg, analysis, master=False):
         """`cfg` with the project's design values filled in (a copy)."""
         cfg = copy.deepcopy(cfg)
-        for path, value in self.design_paths(analysis).items():
+        for path, value in self.design_paths(analysis, master).items():
             d = cfg
             for k in path[:-1]:
                 d = d.setdefault(k, {})
@@ -98,6 +108,7 @@ def load(folder=None):
         design={k: dict(data.get(k) or {}) for k in {s for s, _ in DESIGN}},
         legacy={str(p): {str(n) for n in names or []} for p, names in (data.get("legacy") or {}).items()},
         confocal=_confocal(data.get("confocal") or {}, folder),
+        spectrometer=_spectrometer(data.get("spectrometer") or {}, folder),
     )
 
 
@@ -107,6 +118,17 @@ def _confocal(c, folder):
     c["offset_mm"] = [float(v) for v in c["offset_mm"]]
     c["plates"] = [str(p) for p in c["plates"] or []]
     return c
+
+
+SPECTROMETER_ID = r"^(?P<stack>.+_FS\d+)_U(?P<unit>\d+)"   # 17013_2_FS01_U06DG -> 17013_2_FS01, 6
+
+
+def _spectrometer(section, folder):
+    """project.yaml `spectrometer:`: the folder of characterizations (relative to the project folder) and
+    the regex with groups `stack` and `unit` that splits a spectrometer ID."""
+    data = section.get("data")
+    return {"data": workspace.resolve(data, folder) if data else None,
+            "id_pattern": str(section.get("id_pattern") or SPECTROMETER_ID)}
 
 
 def _inline(value, **kw):

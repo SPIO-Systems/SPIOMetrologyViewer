@@ -18,6 +18,7 @@ ROOT = workspace.PROJECT
 DEFAULT_REGISTRY = ROOT / "measurements.yaml"
 BROWSE = "Browse"   # the type a plate without measurement types gets
 LEGACY_LABEL = " (legacy, not analysed)"
+MASTER_ANALYSES = ("lens3d", "oap3d")   # analyses that compare with a master (measurements.yaml `master`)
 
 
 @dataclass
@@ -33,6 +34,8 @@ class Measurement:
     recursive: bool = False   # images anywhere below the wafer folder (P5: one per timestamp subfolder)
     legacy: str = "skip"      # legacy wafers: "skip" (browse only) or "only" (analyse only them)
     project: object = field(default=None, repr=False)
+    master: object = field(default=None, repr=False)   # the master's Measurement (3D profiles, see master.py)
+    is_master: bool = False   # another type names this one as its master (design values "<analysis>@master")
 
     @property
     def key(self):
@@ -41,10 +44,24 @@ class Measurement:
     def load_config(self):
         """The config with the project's design values filled in (see project.Project.overlay)."""
         cfg = io.load_config(self.config)
+        from . import analyses
+        if analyses.name_of(cfg) in MASTER_ANALYSES:
+            from . import master
+            cfg["master"] = {**master.DEFAULTS, **(cfg.get("master") or {})}
+            if self.master is not None:
+                mcfg = io.load_config(self.master.config)
+                cfg["_master"] = {"key": self.master.key, "base": str(self.master.base), "images": self.master.images,
+                                  "glob": (mcfg.get("input") or {}).get("image_glob"),
+                                  "cache": str(self.output / "master_cache")}
+                if self.project is not None:
+                    # the master's own design values (its nominal R), used when its scan is analysed
+                    own = self.project.design_paths(analyses.name_of(cfg))
+                    cfg["_master"]["design"] = [[list(p), v] for p, v in
+                                                self.project.design_paths(analyses.name_of(cfg), True).items()
+                                                if own.get(p) != v]
         if self.project is None:
             return cfg
-        from . import analyses
-        return self.project.overlay(cfg, analyses.name_of(cfg))
+        return self.project.overlay(cfg, analyses.name_of(cfg), self.is_master)
 
     def is_browse(self, cfg=None):
         return (cfg or self.load_config()).get("analysis") == "none"
@@ -124,6 +141,22 @@ def load(path=DEFAULT_REGISTRY):
             for name, m in (types or {}).items()
             if str(m.get("legacy", "skip")) != "only" or proj.legacy.get(plate)
         ]
+    # master: <plate/type> of a type -> that type, even if its plate isn't shown
+    every = {f"{p}/{n}": (str(p), str(n), m) for p, types in data.items() for n, m in (types or {}).items()}
+    for ms in plates.values():
+        for m in ms:
+            key = (data.get(m.plate) or {}).get(m.name, {}).get("master")
+            if key:
+                found = next((v for k, v in every.items() if k.lower() == str(key).lower()), None)
+                if found is None:
+                    raise ValueError(f"{m.key}: master {key!r} is not a measurement type in {path.name}")
+                p, n, mm = found
+                m.master = Measurement(p, n, str(mm["images"]), folder / mm["config"], folder / mm["tolerances"],
+                                       folder / mm["output"], folder / mm.get("positions", proj.positions.name),
+                                       base, bool(mm.get("recursive", False)), "skip", proj, is_master=True)
+                for other in plates.get(p, []):
+                    if other.name == n:
+                        other.is_master = True
     for plate in proj.plates:
         if not plates.get(plate):
             plates[plate] = [Measurement(plate, BROWSE, f"{plate}/*", workspace.TEMPLATE / "configs" / "browse.yaml",

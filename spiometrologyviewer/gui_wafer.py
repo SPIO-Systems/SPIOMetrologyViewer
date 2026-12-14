@@ -12,8 +12,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageTk
 
-from . import io, pipeline, report, tuning, wafer, workspace
-from .gui import PANEL_WIDTH, ImageView, ScrollFrame, loading, ready, status
+from . import io, pipeline, report, style, tuning, wafer, workspace
+from .gui import PANEL_WIDTH, ImageView, ScrollFrame, background, background_done, loading, status
 
 COLORS = {"pass": "#43a047", "warn": "#fbc02d", "fail": "#e53935", "nodata": "#bdbdbd"}
 LIGHT = {"pass": "#dcf2dc", "warn": "#fff3c4", "fail": "#fadbd8", "nodata": "#eeeeee"}
@@ -99,14 +99,14 @@ class MetricRow(ttk.Frame):
         self.enabled = tk.BooleanVar(value=metric.enabled)
         ttk.Checkbutton(self, text=metric.label, variable=self.enabled, command=self._toggle,
                         style="Bold.TCheckbutton").grid(row=0, column=0, columnspan=4, sticky="w")
-        self.stats_lbl = ttk.Label(self, foreground="#555", font=("Consolas", 8), wraplength=wrap)
+        self.stats_lbl = ttk.Label(self, foreground="#555", font=style.mono(8), wraplength=wrap)
         self.stats_lbl.grid(row=1, column=0, columnspan=6, sticky="w", padx=(20, 0))
 
         self.pass_var = tk.StringVar(value=f"{metric.pass_max:.{decimals}f}")
         self.fail_var = tk.StringVar(value=f"{metric.fail_min:.{decimals}f}")
         for col, (text, var, color) in enumerate([("Pass <=", self.pass_var, COLORS["pass"]),
                                                   ("Fail >", self.fail_var, COLORS["fail"])]):
-            tk.Label(self, text=text, foreground=color, font=("Segoe UI", 9, "bold")).grid(
+            tk.Label(self, text=text, foreground=color, font=style.font(9, "bold")).grid(
                 row=2, column=2 * col, sticky="e", padx=(20 if col == 0 else 8, 2))
             ttk.Spinbox(self, from_=0, to=1e6, increment=metric.step, textvariable=var, width=6,
                         format=f"%.{decimals}f").grid(row=2, column=2 * col + 1, sticky="w")
@@ -116,7 +116,7 @@ class MetricRow(ttk.Frame):
         counts.grid(row=0, column=4, columnspan=2, sticky="e")
         self.count_lbls = {}
         for s in ("pass", "warn", "fail", "nodata"):
-            lbl = tk.Label(counts, width=3, background=COLORS[s], font=("Segoe UI", 8, "bold"))
+            lbl = tk.Label(counts, width=3, background=COLORS[s], font=style.font(8, "bold"))
             lbl.pack(side="left", padx=1)
             self.count_lbls[s] = lbl
         self.columnconfigure(5, weight=1)
@@ -153,7 +153,7 @@ class WaferMapTab(ttk.Frame):
         super().__init__(master)
         self.measurement = measurement
         self.analysis = analysis
-        self.pw = int(PANEL_WIDTH * 1.15 * self.winfo_fpixels("1i") / 96)
+        self.pw = int(PANEL_WIDTH * 1.15 * style.factor())
         self.tolerances_path = measurement.tolerances if measurement else wafer.DEFAULT_TOLERANCES
         self.positions_path = measurement.positions if measurement else wafer.DEFAULT_POSITIONS
         self.default_root = measurement.output if measurement else wafer.ROOT / "output"
@@ -190,11 +190,6 @@ class WaferMapTab(ttk.Frame):
         self._todo, self._made = queue.Queue(), queue.Queue()
         threading.Thread(target=self._thumb_worker, daemon=True).start()
 
-        style = ttk.Style(self)
-        dpi = self.winfo_fpixels("1i") / 96
-        style.configure("Treeview", rowheight=int(20 * dpi))
-        style.configure("Bold.TCheckbutton", font=("Segoe UI", 9, "bold"))
-
         self._build()
         self._load_positions(self.positions_path, quiet=True)
         self.set_results_root(self.default_root, quiet=True)
@@ -211,9 +206,9 @@ class WaferMapTab(ttk.Frame):
         left.pack(side="left", fill="both", expand=True)
         top = ttk.Frame(left, padding=(8, 6))
         top.pack(fill="x")
-        self.title_lbl = ttk.Label(top, font=("Segoe UI", 12, "bold"))
+        self.title_lbl = ttk.Label(top, font=style.font(12, "bold"))
         self.title_lbl.pack(side="left")
-        self.tuning_lbl = ttk.Label(top, foreground="#666", font=("Segoe UI", 9))
+        self.tuning_lbl = ttk.Label(top, foreground="#666", font=style.font(9))
         self.tuning_lbl.pack(side="left", padx=(12, 0))
         self.legend = ttk.Frame(top)
         self.legend.pack(side="right")
@@ -229,7 +224,7 @@ class WaferMapTab(ttk.Frame):
         ttk.Button(btns, text="Position map...", command=self._ask_positions).pack(side="left", padx=6)
         pick = ttk.Frame(data)
         pick.pack(fill="x", pady=(6, 0))
-        ttk.Label(pick, text="Wafer:", font=("Segoe UI", 9, "bold")).pack(side="left")
+        ttk.Label(pick, text="Wafer:", font=style.font(9, "bold")).pack(side="left")
         ttk.Button(pick, text=">", width=3, command=lambda: self._step_wafer(1)).pack(side="right")
         ttk.Button(pick, text="<", width=3, command=lambda: self._step_wafer(-1)).pack(side="right", padx=2)
         self.wafer_box = ttk.Combobox(pick, textvariable=self.wafer_var, state="readonly")
@@ -256,22 +251,22 @@ class WaferMapTab(ttk.Frame):
 
         sel = ttk.LabelFrame(right, text="Selected device", padding=6)
         sel.pack(side="bottom", fill="x", pady=(8, 0))
-        self.sel_text = tk.Text(sel, width=40, height=6, font=("Consolas", 9), relief="flat",
+        self.sel_text = tk.Text(sel, width=40, height=6, font=style.mono(9), relief="flat",
                                 background="#f4f4f4", state="disabled", wrap="none")
         self.sel_text.pack(fill="x")
         for s in COLORS:
             self.sel_text.tag_configure(s, background=LIGHT[s])
-        self.sel_text.tag_configure("head", font=("Consolas", 9, "bold"))
+        self.sel_text.tag_configure("head", font=style.mono(9, "bold"))
         self.open_btn = ttk.Button(sel, text="Open device...", command=self.open_device, state="disabled")
         self.open_btn.pack(anchor="e", pady=(4, 0))
 
         head = ttk.Frame(right)
         head.pack(fill="x", pady=(10, 2))
-        ttk.Label(head, text="Tolerances", font=("Segoe UI", 10, "bold")).pack(side="left")
+        ttk.Label(head, text="Tolerances", font=style.font(10, "bold")).pack(side="left")
         ttk.Button(head, text="Reset to defaults", command=self._reset_tolerances).pack(side="right")
         ttk.Button(head, text="Save", command=self._save_tolerances).pack(side="right", padx=4)
         ttk.Label(right, text="Counts per metric:  pass / warn / fail / no data", foreground="#666",
-                  font=("Segoe UI", 8)).pack(anchor="w")
+                  font=style.font(8)).pack(anchor="w")
         self.tol = ScrollFrame(right)
         self.tol.pack(fill="both", expand=True, pady=(2, 0))
         self._build_metric_rows()
@@ -317,10 +312,17 @@ class WaferMapTab(ttk.Frame):
         if root:
             self.set_results_root(Path(root))
 
+    @property
+    def label(self):
+        return self.measurement.key if self.measurement is not None else "Wafer map"
+
     def set_results_root(self, root, quiet=False):
         """Find the wafers in a batch output folder and show one (the one shown before, if it is
         there; otherwise the first)."""
-        root = Path(root)
+        with loading(f"{self.label}: loading the results..."):
+            self._set_results_root(Path(root), quiet)
+
+    def _set_results_root(self, root, quiet):
         with loading(f"Looking for results in {root}..."):
             found = wafer.find_results(root)
         if not found:
@@ -352,7 +354,7 @@ class WaferMapTab(ttk.Frame):
 
     def load_results(self, out_dir, quiet=False):
         try:
-            with loading(f"Loading the results of {Path(out_dir).name}..."):
+            with loading(f"{self.label}: reading the results of {Path(out_dir).name}..."):
                 self.devices, self.objects = wafer.load_results(out_dir, self.positions, self.tunings_dir)
             self.out_dir = Path(out_dir)
         except Exception as e:
@@ -410,6 +412,10 @@ class WaferMapTab(ttk.Frame):
             self.stats_window.redraw()
 
     def draw(self):
+        with loading(f"{self.label}: drawing the wafer map..."):
+            self._draw()
+
+    def _draw(self):
         c = self.canvas
         c.delete("all")
         self._hide_tip()
@@ -423,7 +429,7 @@ class WaferMapTab(ttk.Frame):
         self.tuning_lbl.configure(text=f"tuning: {wafer.tuning_of(self.devices)}" if self.devices is not None else "")
         if not recs:
             c.create_text(cw / 2, ch / 2, text="No devices to show: load a position map and results.",
-                          fill="#888", font=("Segoe UI", 12))
+                          fill="#888", font=style.font(12))
             return
 
         xs = np.array([r["x"] for r in recs])
@@ -473,14 +479,14 @@ class WaferMapTab(ttk.Frame):
                     c.create_image((ix0 + ix1) / 2, (iy0 + iy1) / 2, image=photo, tags=(tag,))
                 else:
                     pending = (str(self.out_dir), r.get("image"), kind) in self._pending
-                    c.create_text((ix0 + ix1) / 2, (iy0 + iy1) / 2, fill="#aaa", font=("Segoe UI", small),
+                    c.create_text((ix0 + ix1) / 2, (iy0 + iy1) / 2, fill="#aaa", font=(style.UI, small),
                                   text="loading..." if pending else "no image", tags=(tag,))
                 c.create_text(gx, y1 - strip / 2, text=f"{dev}   {sub}", fill=TEXT_ON[st],
-                              font=("Segoe UI", strip_font, "bold"), tags=(tag,))
+                              font=(style.UI, strip_font, "bold"), tags=(tag,))
             else:
                 self._round_rect(x0, y0, x1, y1, min(w, h) * 0.25, fill=COLORS[st], outline="#555", tags=(tag,))
-                c.create_text(gx, gy - h * 0.3, text=str(dev), font=("Segoe UI", big, "bold"), tags=(tag,))
-                c.create_text(gx, gy + h * 0.4, text=sub, font=("Segoe UI", small), tags=(tag,))
+                c.create_text(gx, gy - h * 0.3, text=str(dev), font=(style.UI, big, "bold"), tags=(tag,))
+                c.create_text(gx, gy + h * 0.4, text=sub, font=(style.UI, small), tags=(tag,))
             c.tag_bind(tag, "<Button-1>", lambda e, d=dev: self.select(d))
             c.tag_bind(tag, "<Double-Button-1>", lambda e, d=dev: (self.select(d), self.open_device()))
             c.tag_bind(tag, "<Enter>", lambda e, rec=r: self._show_tip(e, rec))
@@ -488,9 +494,7 @@ class WaferMapTab(ttk.Frame):
 
         for st in ("pass", "warn", "fail", "nodata"):
             tk.Label(self.legend, text=f" {NAMES[st]}: {counts[st]} ", background=COLORS[st],
-                     font=("Segoe UI", 9, "bold")).pack(side="left", padx=2)
-        if self._thumbs_read:
-            ready()
+                     font=style.font(9, "bold")).pack(side="left", padx=2)
 
     def _round_rect(self, x0, y0, x1, y1, r, **kw):
         pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
@@ -522,7 +526,7 @@ class WaferMapTab(ttk.Frame):
         path = self.out_dir / THUMBS[kind] / f"{rec['image']}.jpg"
         if path.exists():
             self._thumbs_read += 1
-            status(f"Loading thumbnail {self._thumbs_read} of {self._thumbs_total} ({rec['image']})...")
+            status(f"{self.label}: reading thumbnail {self._thumbs_read} of {self._thumbs_total} ({rec['image']})...")
             try:
                 im = Image.open(path).convert("RGB")
             except OSError:
@@ -534,6 +538,7 @@ class WaferMapTab(ttk.Frame):
                 self.after(150, self._poll_thumbs)
             self._pending.add(key)
             self._todo.put((key, self.out_dir, rec, kind, self.raw_image_path(rec)))
+            background(f"thumbs {id(self)}", f"{self.label}: making {len(self._pending)} thumbnail(s)")
         return None
 
     def _thumb_worker(self):
@@ -558,7 +563,10 @@ class WaferMapTab(ttk.Frame):
         if got:
             self.draw()
         if self._pending:
+            background(f"thumbs {id(self)}", f"{self.label}: making {len(self._pending)} thumbnail(s)")
             self.after(150, self._poll_thumbs)
+        else:
+            background_done(f"thumbs {id(self)}")
 
     # ------------------------------------------------------------ selection, tooltip
 
@@ -603,7 +611,7 @@ class WaferMapTab(ttk.Frame):
         tip.wm_overrideredirect(True)
         tip.wm_geometry(f"+{e.x_root + 16}+{e.y_root + 12}")
         tk.Label(tip, text="\n".join(lines), justify="left", background="#ffffe8", relief="solid",
-                 borderwidth=1, font=("Consolas", 8), padx=4, pady=2).pack()
+                 borderwidth=1, font=style.mono(8), padx=4, pady=2).pack()
         self._tip = tip
 
     def _hide_tip(self):
@@ -702,7 +710,7 @@ class DeviceWindow(tk.Toplevel):
         self.wafer = wafer_name or tab.wafer_var.get()
         self.dev = int(row["device"])
         self.title(f"{self.wafer} - device {self.dev} - {row['image']}")
-        dpi = self.winfo_fpixels("1i") / 96
+        dpi = style.factor()
         w = min(int(1300 * dpi), int(self.winfo_screenwidth() * 0.9))
         h = min(int(850 * dpi), int(self.winfo_screenheight() * 0.85))
         self.geometry(f"{w}x{h}+{(self.winfo_screenwidth() - w) // 2}+{(self.winfo_screenheight() - h) // 3}")
@@ -745,12 +753,12 @@ class DeviceWindow(tk.Toplevel):
         tree.heading("#0", text="Measure")
         tree.heading("value", text="Value")
         tree.heading("status", text="Status")
-        tree.column("#0", width=230)
-        tree.column("value", width=110, anchor="e")
-        tree.column("status", width=90)
+        tree.column("#0", width=style.px(230))
+        tree.column("value", width=style.px(110), anchor="e")
+        tree.column("status", width=style.px(90))
         for s in COLORS:
             tree.tag_configure(s, background=LIGHT[s])
-        tree.tag_configure("group", font=("Segoe UI", 9, "bold"))
+        tree.tag_configure("group", font=style.font(9, "bold"))
 
         st = wafer.overall(self.row, self.tab.metrics)
         tol = tree.insert("", "end", text="Tolerances", values=("", NAMES[st].upper()), open=True, tags=(st, "group"))
@@ -781,7 +789,7 @@ class DeviceWindow(tk.Toplevel):
         self.obj_tree = tree = ttk.Treeview(top, columns=cols, show="headings", selectmode="browse")
         for c, text, width in OBJECT_COLUMNS:
             tree.heading(c, text=text, command=lambda c=c: self._sort(c))
-            tree.column(c, width=width, anchor="w" if c in ("class", "label") else "e")
+            tree.column(c, width=style.px(width), anchor="w" if c in ("class", "label") else "e")
         for cls, bgr in report.CLASS_COLORS.items():
             tree.tag_configure(cls, foreground=_bgr_hex(tuple(int(0.75 * v) for v in bgr)))
         self._obj_rows = {}
@@ -801,7 +809,7 @@ class DeviceWindow(tk.Toplevel):
         bottom.pack(fill="x", pady=(4, 0))
         self.crop_lbl = ttk.Label(bottom)
         self.crop_lbl.pack(side="left")
-        self.obj_info = ttk.Label(bottom, justify="left", font=("Consolas", 8), foreground="#444")
+        self.obj_info = ttk.Label(bottom, justify="left", font=style.mono(8), foreground="#444")
         self.obj_info.pack(side="left", padx=8, anchor="n")
         self._sort_state = {}
         return frame

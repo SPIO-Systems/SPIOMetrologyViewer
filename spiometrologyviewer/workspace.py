@@ -56,6 +56,11 @@ def _configured():
     return Path(ws).expanduser() if ws else None
 
 
+def setting(key, default=None):
+    """A value from this PC's settings.yaml (e.g. text_scale), or `default`."""
+    return _settings().get(key, default)
+
+
 def is_workspace(folder):
     return (Path(folder) / PROJECTS_NAME).is_file() or (Path(folder) / "measurements.yaml").is_file()
 
@@ -70,15 +75,18 @@ def reachable():
     return CONFIGURED is None or os.path.isdir(CONFIGURED)
 
 
-def save_settings(folder=None, project=None):
-    """Remember this PC's workspace and / or current project (settings.yaml); takes effect on the next
-    start. What isn't given is kept."""
+def save_settings(folder=None, project=None, text_scale=None):
+    """Remember this PC's workspace, current project and / or text size (settings.yaml; see style.py);
+    takes effect on the next start. What isn't given is kept."""
     s = _settings()
     if folder is not None:
         s["workspace"] = Path(folder).resolve().as_posix()
     if project is not None:
         s["project"] = project
-    text = "# This PC's workspace folder and current project (see spiometrologyviewer/workspace.py). Not in git.\n"
+    if text_scale is not None:
+        s["text_scale"] = float(text_scale)
+    text = ("# This PC's workspace folder, current project and text size (see spiometrologyviewer/workspace.py)."
+            " Not in git.\n")
     text += yaml.safe_dump(s, sort_keys=False, allow_unicode=True)   # quotes 17013_2 (YAML would read 170132)
     SETTINGS.write_text(text, encoding="utf-8")
 

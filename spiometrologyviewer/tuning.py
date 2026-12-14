@@ -29,7 +29,7 @@ def tunings_dir(config_path):
 
 def _key(cfg):
     """The parts of a config that affect the results, normalised (60 == 60.0, tuples == lists)."""
-    cfg = {k: v for k, v in cfg.items() if k not in _IGNORED}
+    cfg = {k: v for k, v in cfg.items() if k not in _IGNORED and not str(k).startswith("_")}
     return yaml.safe_load(yaml.safe_dump(cfg, sort_keys=True))
 
 

@@ -240,7 +240,9 @@ _LINE = re.compile(r"^(\s*)([A-Za-z_]\w*):(\s*)([^#]*?)(\s*#.*)?$")
 def save_config(path, cfg, template=DEFAULT_CONFIG):
     """Write `cfg` as YAML, keeping the layout and comments of `template` (same keys).
 
-    Falls back to a plain dump if the template is missing or doesn't round-trip."""
+    Falls back to a plain dump if the template is missing or doesn't round-trip. Top-level keys
+    starting with "_" are filled in at run time (measurements.Measurement.load_config) and not saved."""
+    cfg = {k: v for k, v in cfg.items() if not str(k).startswith("_")}
     try:
         lines = Path(template).read_text(encoding="utf-8").splitlines()
     except OSError:

@@ -115,11 +115,15 @@ folder. For 17013_2:
 | P2 | Without mirror | `P2/<wafer>/*COLOR2D.tif` | the lens surface (no mirror, so no offset, rotation or edge chips) |
 | P2 | With mirror | `P2/<wafer>/coated/*_G001.lext` (or `coating/`) | the mirror rectangle, plus its offset to the lens, on the LEXT laser intensity |
 | P2 | With mirror (legacy) | `P2/<wafer>/*COLOR2D.tif` of the legacy wafers | as With mirror, with the COLOR2D parameters |
+| P2 | 3D profile | `P2/<wafer>/coated/*_G001.lext` | off-axis parabolic mirror shape from the same LEXT scans' height: focal length, off-axis angle, residual to the fitted and to the design OAP (disk and mirror rectangle), Zernike terms, stitching, bumps and pits; compared with Master 2 |
+| M2 | 3D profile | `Master2/<folder>/*_M2_*.lext` | the same for the master the P2 mirrors are replicated from |
 | P3 | Alignment | `P3/<wafer>/Alignment/` | offset of the dark-line pattern vs the bright-line pattern; particles, fibres, rings, stains |
 | P3 | Grating | `P3/<wafer>/Grading/` | particles, streaks (comets) and discoloured spots on the grating |
 | P3 | Mirror | `P3/<wafer>/Mirror/` | small particles and large defects on the cream mirror (gold strip ignored) |
 | P4 | 3D profile | `P4/<wafer>/*_P4_*.lext` | lens shape from LEXT 3D scans: radius of curvature, residual to the sphere, Zernike terms, stitching, bumps and pits |
 | T4 | Lens | `Templates/T4/<wafer>/<timestamp>/*_I.tif` | particles, fibres / scratches and large defects on the template lens (no centring) |
+| P4 | 3D profile | `P4/<wafer>/*_P4_*.lext` | lens shape from LEXT 3D scans: radius of curvature, residual to the sphere, Zernike terms, stitching, bumps and pits; compared with Master 4 |
+| M4 | 3D profile | `Master4/<folder>/*_M4_*.lext` | the same for the master the P4 lenses are replicated from |
 | P5 | Mirror | `P5/<wafer>/<timestamp>/*_C.tif` | width and length of the mirror; particles, large defects and stains on it |
 | Full Stack | Layer thicknesses | `FullStacks/<stack>/ThicknessMeasurementsLext/*.tif*` | thickness of every glass, glue and polymer layer from a LEXT cross-section (one tall stitched image per device) |
 
@@ -132,14 +136,20 @@ They can be browsed there, but batch runs skip them, except in a type with `lega
 (P2 With mirror (legacy)), which analyses only them. Such a type is hidden when the project has no
 legacy wafers for its plate.
 
-**Design values** in `project.yaml` (`lens.nominal_roc_um`, `mirror.size_um`, `aperture.size_um`,
-`slit.size_um`, `p5_mirror.size_um`, `full_stack.nominal_um`) replace those in the
-configs of the analyses that use them. The tuning tab shows them locked.
+**Design values** in `project.yaml` (`lens.nominal_roc_um`, `mirror.size_um`, `oap.xof_um` /
+`pf_um` / `theta_rad`, `aperture.size_um`, `slit.size_um`, `p5_mirror.size_um`, `full_stack.nominal_um`)
+replace those in the configs of the analyses that use them. The tuning tab shows them locked.
+`lens.master_roc_um` replaces `lens.nominal_roc_um` for the master type (M4): the master was made with
+R = 15.546 mm, and the replicas come out at the nominal 16.198 mm after the polymer shrinks while curing.
+
+**Masters.** A 3D-profile type with `master: <plate/type>` in `measurements.yaml` (P2 → `M2/3D profile`,
+P4 → `M4/3D profile`) compares every scan with the master scan of the same device number (see
+[Master comparison](#master-comparison)). The master's plate needn't be in `plates:`.
 
 Per type:
 
 - `configs/<type>.yaml`: pipeline parameters. `analysis:` sets which analysis runs (`mirror`,
-  `lens`, `alignment`, `grating`, `p3_mirror`, `t4_lens`; see `spiometrologyviewer/analyses.py`). The P2 configs
+  `lens`, `alignment`, `grating`, `p3_mirror`, `t4_lens`, `lens3d`, `oap3d`, …; see `spiometrologyviewer/analyses.py`). The P2 configs
   have no `analysis` key and use `region: "mirror"` / `"lens"` instead. Each config file is also
   the template it is saved from (it keeps the comments).
 - `tolerances/<type>.yaml`: pass / warn / fail cutoffs.
@@ -190,6 +200,23 @@ One tab per plate; inside it, one tab per measurement type; inside that:
 
 Types without an analysis (P1 Nanolab) have one **Browse** tab instead: pick a wafer and step through its
 images.
+
+After the plates come the **Inventory** and **Performance** tabs (below).
+
+**Status bar** (bottom):
+- **Left:** what the program is doing right now, e.g. "P4/3D profile: reading the results of
+  17013_2_P4_21..." or "Opening 17013_2_P4_001_G001.lext...". The mouse pointer is busy meanwhile.
+- **After it:** "Ready", followed by the last step that took longer than half a second and how long
+  it took. A pause can then be traced to its cause, usually a file read from Nextcloud for the first
+  time.
+- **Right, in orange:** work running in the background, such as step computations in the tuning tab,
+  a batch run ("Run on all images") or thumbnails being made.
+
+**Text size** (project bar, top right):
+- The size of all text and plots on this PC: 100–175 %. Changing it restarts the program.
+- It is saved in `settings.yaml` as `text_scale`.
+- The default is 130 % on Linux, where laptop screens are often denser than the 96 dpi X reports,
+  and 100 % on Windows, which scales by itself.
 
 ## Step-by-step tuning
 
@@ -323,6 +350,112 @@ Excel (Windows locks open files, and saving fails).
 Assumptions: a wafer is named after its folder (unique over the plates). Device *n* of one item
 lies on device *n* of the other, all on `DevicePositionMap.xlsx`.
 
+### Spectrometers
+
+The **Spectrometers** tab of the Inventory tracks the finished units of each full stack. It replaces
+the overview spreadsheet. Choose a stack: its units 1–33 are listed in order. The data is saved in
+`inventory/spectrometers.csv`.
+
+**Columns:**
+- The same columns as the spreadsheet: Punctured?, Focus FWHM in air, Focus-to-contact distance,
+  Glued?, and (where a stack has them) the curing columns.
+- Then Delivered analysis, **Location/Status** and Notes.
+- Values are kept as typed. Mean and Std rows sum up the numeric columns.
+
+**Rows:**
+- Units with a characterization are shown bold, with ✓.
+- Rows are coloured by Location/Status, and can be filtered by it. Choose from In lab,
+  Characterized, Shipped to FOSS, At FOSS, Returned or Destroyed, or type your own.
+- Double-click a unit (or **Edit unit...**) to change its fields.
+
+**Delivered analysis (right):**
+- Shows every analysis of the selected unit, newest first, with its worst accuracy, fitted FWHM,
+  corrected stray light and failed checks.
+- Select one and **Set as delivered** (or double-click it); **Clear** removes it. The delivered one
+  is marked ★.
+- The Performance tab uses it in "Delivered" mode.
+
+**Import buttons:**
+- **Import .ods...** fills the empty fields from the overview spreadsheet: one sheet per stack, named
+  like `17013_2_FS01`. Values already in the inventory are kept, so it can be run again.
+- **Delivered from calibration folder...** reads a delivered calibration package (one folder per unit
+  with its `analysis_<time>` folder). It sets the delivered analysis, and the Location/Status
+  "Shipped to FOSS", where those are still empty.
+
+## Performance
+
+The **Performance** tab (after Inventory) sets the optical specs of the finished spectrometers,
+characterized in the SPIO Spectrometer App, against every metrology parameter of the plates they
+are made of. It shows how sensitive each spec is to each measured parameter.
+
+**Setup.** Copy the spectrometer sessions from the spectrometer's `~/spio-data` (the batch folders,
+e.g. `17013_2_FS01`) to a folder next to the plates, and name it in `project.yaml`:
+
+```yaml
+spectrometer:
+  data: ../Spectrometer          # relative to the project folder
+  id_pattern: '^(?P<stack>.+_FS\d+)_U(?P<unit>\d+)'   # 17013_2_FS01_U06DG -> stack 17013_2_FS01, unit 6
+```
+
+Every `results.json` below `data` is read. The raw frames of a session are skipped, so this is
+quick. Of each unit, the newest analysis of its newest session counts (sorted by their timestamped
+folder names, as in the spectrometer app). With **Analysis: Delivered** (above the units), a unit's
+delivered analysis is used instead, as picked in Inventory > Spectrometers. Units without one keep
+their newest, and the table's Analysis column says which was used.
+
+The **focus-to-contact distance** (Inventory > Spectrometers) is in the tab twice:
+- as a parameter ("Spectrometer: Focus-to-contact distance"), to see how it relates to the specs;
+- as a spec, to see which plate parameters relate to it.
+
+It is not correlated with itself.
+
+**Specs evaluated** (`performance.SPECS`):
+
+| Spec | From `results.json` | Limit line |
+|---|---|---|
+| Wavelength accuracy mean / std / worst | `accuracy_nm` | worst: < 0.2 nm |
+| Wavelength repeatability mean | `repeatability_nm.mean` | < 0.05 nm (the spec is for the worst line) |
+| Resolution FWHM mean / std / worst | `fwhm_fit_nm`: the fitted line widths, as in the resolution check | worst: < 10 nm |
+| Stray light uncorrected max | `straylight.max_percent` | – |
+| Notch filter absorbance max (uncorrected) | `notch.absorbance_max` (higher is better) | – |
+| SNR at max and at 1050 nm | `snr.max`, `snr.at` (1049 nm) | > 100, > 30 |
+| SRM 2065 976 nm error | check `srm_976_nm` | its certificate uncertainty |
+| Measurement points max / min | `pixel_distance_nm` | max: < 1 nm/px |
+
+Analyses made before the fitted FWHM existed (e.g. 17013_2_FS01_U19DG of 19 Nov) have no fitted
+widths, so their FWHM is left empty. Run the analysis again in the spectrometer app to fill it in.
+The exported CSV also has every check's value from `results.json`, as `check:<name>`.
+
+**Linking a unit to its plates.**
+- The unit number is the device number on every plate of the stack.
+- The plates come from the Inventory: the stack's top-level row in `inventory/stacks.csv` (e.g.
+  `17013_2_FS01_P12345`), followed down to its wafers.
+- A stack that isn't recorded there gets no plate data. Record it in the Inventory tab and the tab
+  reloads. A note lists such stacks.
+- Results kept under the stack's own name (Full Stack layer thicknesses: `17013_2_FS01`) are used
+  either way.
+
+**Views.**
+
+| View | What it shows |
+|---|---|
+| Sensitivity matrix | The Spearman rank correlation of each parameter (rows) with each spec (columns), with the number of units under it. The rows are the strongest parameters for the selected spec (boxed). Click a cell for that pair. |
+| Ranking for one spec | The parameters ordered by the strength of their correlation with the spec. Click a bar for that pair. |
+| Parameter vs spec | One point per unit, coloured by stack and labelled `FS01-U06`. Shows the spec limit (dotted) and the parameter's pass / fail cutoffs (dashed). |
+
+**Filters and table.**
+- Filter the parameters by plate and by "Only those with tolerances". Untick units to leave them
+  out, e.g. a unit whose characterization is not valid.
+- "Min. units" (default 4) hides correlations over fewer units: with 3 units a rank correlation can
+  only be ±1 or ±0.5.
+- The table lists the units, their failed checks and their wafers. **Export joined table CSV...**
+  writes everything in one row per unit.
+- The same is available without the GUI:
+  `python -m spiometrologyviewer.performance --csv joined.csv --spec fwhm_max_nm`.
+
+With a few units, a correlation only says where to look. Check the scatter, and wait for more
+units before you trust it.
+
 ## Output
 
 | File | Content |
@@ -333,7 +466,8 @@ lies on device *n* of the other, all on `DevicePositionMap.xlsx`.
 | `output/overlays/*.png` | Each image with detections outlined: red = particle, blue = fibre, magenta = residue, orange = edge chip, cyan = unknown. Bright green = analysed area, yellow = inner/edge boundary, hatched = overexposed |
 | `output/crops/*.png` | One crop per object, named `<object_id>.png` |
 | `output/thumbs/*.jpg`, `output/thumbs_result/*.jpg` | Small raw / result images for the wafer map (`output.thumb_px`) |
-| `output/plots/*.png` | P4: per lens, R vs aperture, the radial residual profile, the Zernike terms and the mean stitch tile ("Plots" in the device window) |
+| `output/plots/*.png` | P4: per lens, R vs aperture, the radial residual profile, the Zernike terms and the mean stitch tile ("Plots" in the device window). P2 3D: residual profiles along and across the off-axis direction instead of R. With a master, a third column: the difference map to the master and its profiles |
+| `output/<plate>/<type>/master_cache/*.npz` | 3D profiles with a master: each master scan analysed with this type's parameters (binned leveled heights and its results row), named after the scan and a hash of the parameters; delete to redo |
 | `output/clusters/*.png` | Crop grids per feature cluster (from `cluster_crops.py`) |
 | `output/config_used.yaml` | The parameters this run used (its tuning is the `tuning` column of `results.csv`) |
 
@@ -478,6 +612,74 @@ Only particles and defects are measured: the lens is found just to know what to 
 `results.csv` has the dirt coverage of the inner area and of the edge band, the count and largest size
 per class, `noise_inner` / `noise_edge`, and `lens_found` as a check.
 
+### P2 3D profile (off-axis parabola)
+
+The P2 mirror is an off-axis parabola (OAP) coated on an imprinted dome, ~2 mm across and ~64 µm high
+in a recess. The same LEXT scans as P2 With mirror are used, but their height map (0.625 µm/px, binned
+4 × 4 to 2.5 µm). Load, level, rim, stitching and bumps / pits are those of P4 (with the dome's radii:
+`level.corner_radius_um` 1250, `lens.rim_search_um` 750–1150; the apex the rim search starts from is
+found after smoothing by `lens.apex_smooth_um` 50 µm, as particles up to 40 µm tall sit on some
+domes). Then:
+
+1. **OAP fit**: the design surface, with x along the off-axis direction,
+
+   sag(x, y) = −x cot θ + csc²θ · (2 √(Pf (Pf + Pf cos 2θ − 2 Xof sin θ)) − √(4 Pf² − y² + (4 Pf² + y²) cos 2θ − 8 Pf (x + Xof) sin θ)) / √2
+
+   (`oap3d.oap_sag`; 17013_2: Xof 2411.54 µm, Pf 3507.72 µm, θ −0.32914 rad, from `project.yaml oap:`)
+   is fitted as z = z0 − sag(u, v), (u, v) the scan coordinates around the vertex (x0, y0) turned
+   by φ, to `oap.fit_frac` of the analysed disk (robust least squares). The **design fit** frees only
+   x0, y0, z0, φ (from `oap.rotation_deg` 0: all 17013_2 masters and plates are within ±3°;
+   `oap.rotation_search` also tries 7 more starts 45° apart, but then a wrong 180° solution can win): `oap_rot_deg`, `vertex_dx_um` / `vertex_dy_um`
+   (vertex − rim centre), `design_fit_rms_nm`. The **free fit** also frees Pf and θ: `oap_pf_um`,
+   `pf_dev_pct`, `oap_theta_mrad`, `theta_dev_mrad`, `free_fit_rms_nm`. Xof stays at the design value
+   (`oap.free_xof`): with a free vertex it changes the fit hardly at all. No tilt is fitted
+   (`oap.fit_tilt`): the map is leveled on the corners already, and for a curved surface a tilt is
+   nearly the same as a shift of the vertex, which then wanders by hundreds of µm.
+2. **Shape**: the residual to the free fit (vertical, nm) on the disk (`residual_rms_nm`,
+   `residual_pv_nm`, the Zernike terms as for P4) and in the **mirror rectangle** (`mirror.size_um`
+   1213 × 1630 µm; its corners stop `oap.rect_rim_margin_um` inside the rim: `residual_rect_rms_nm`,
+   `residual_rect_pv_nm`, `rect_valid_pct`). The rectangle sits on the coated mirror, which is much
+   brighter than the bare polymer in the laser intensity: the largest bright patch inside the rim
+   (Otsu threshold), if its size is within `oap.mirror_size_tol_pct` of the design (`mirror_found`,
+   `mirror_dx_um` / `mirror_dy_um` from the rim centre, `mirror_angle_deg`, `mirror_w_um`,
+   `mirror_h_um`). Otherwise (the uncoated masters) it is centred on the rim, turned by
+   `oap.mirror_angle_deg`. On 17013_2_P2_13 the mirror sits ~(−80, +80) µm off the dome's centre.
+   The coating is ~0.2 µm thick: it shows as a step in the residual on the disk and in the difference to
+   the (uncoated) master, but not inside the rectangle. `oap.fit_in_rect` fits only the rectangle. The residual to the design fit: `residual_design_rms_nm`,
+   `residual_design_rect_rms_nm`.
+
+The result image is the residual to the free fit, with the mirror rectangle (cyan) and the fitted
+vertex (magenta).
+
+### Master comparison
+
+The P2 mirrors and the P4 lenses are replicated from masters (Master2, Master4), and the replicas keep
+the master's orientation and polarity. A plate scan is compared with the master scan of the same device
+number (`17013_2_P4_007_G001` with `17013_2_M4_007_G001`):
+
+1. The master scan is analysed with **the plate's parameters** (so both are fitted the same way), except
+   the master's own design values (its nominal R, `lens.master_roc_um`), and cached in
+   `output/<plate>/<type>/master_cache/`. A change of parameters analyses the masters again.
+2. **Parameter changes** (plate − master): P4 `master_roc_um`, `d_roc_um`, `d_roc_pct`, `d_conic_k`,
+   `d_sag_um`, `d_lens_diameter_um`, `d_residual_rms_nm`, `d_astig_nm`, `d_coma_nm`, `d_spherical_nm`;
+   P2 `master_pf_um`, `d_pf_um`, `d_pf_pct`, `d_theta_mrad`, `d_rot_deg`, `d_vertex_dx_um` / `dy`,
+   `d_sag_um`, `d_residual_rms_nm`, `d_residual_rect_rms_nm`, `d_residual_design_rms_nm`, `d_astig_nm`,
+   `d_coma_nm`. P4 against the design: `master_nominal_roc_um`, `d_roc_design_pct` = the change of R by
+   design (16.198 vs 15.546 mm: +4.19 %) and `d_roc_vs_design_pct` = the measured change beyond it
+   ((R / R_master) / (16.198 / 15.546) − 1: positive = the replica shrank more than designed).
+3. **Residual to the master**: the master's leveled height map is moved onto the plate's (the plate's
+   shift against the master, rim centres on each other, `master_dx_um` / `master_dy_um`, and its turn
+   `master_rot_deg`, same signs as `d_vertex_*` / `d_rot_deg`; P4 without rotation, a sphere has no
+   direction), scaled in height (`height_vs_master_pct` = plate / master
+   − 100 %: negative = the plate is flatter, e.g. shrinkage) and given a piston by least squares over
+   the analysed area (outliers dropped). The rest is the plate's error with respect to its master:
+   `to_master_rms_nm`, `to_master_pv_nm` (P2 also `to_master_rect_rms_nm`), its Zernike terms
+   `to_master_focus_nm`, `to_master_astig_nm`, `to_master_coma_nm`, and without them
+   `to_master_midfreq_rms_nm`. `master.fit_rotation`, `fit_scale`, `fit_tilt` and `flip` (a mirrored
+   replication) set what is fitted. `master_image` names the master scan; it is empty when there is none.
+
+The tolerances of the comparison start disabled (out of the overall colour) until set from a few wafers.
+
 ### P1 aperture and slit, P5 mirror
 
 The rectangle is found anywhere in the image and each side is followed line by line: the edge is where
@@ -538,6 +740,10 @@ map thumbnails are the squeezed stack (Raw) or a table of the layers (Result).
   come from the master.
 - Batch runs skip an image that can't be read (e.g. a truncated file, 17013_02_T4_09 device 26) and
   say so. That device has no data on the wafer map.
+- P2 and P4 3D profiles scan the convex outer side of the metal, but the optically active surface
+  is the concave inner side. The two are the same only up to variations in coating thickness. P2 could be
+  scanned from the back side (through the glass and polymer: heights then need a calibrated
+  refraction factor), which isn't implemented yet (ToDo.txt); P4 can't.
 - P4 3D profile: first defaults, checked on a synthetic lens (R, tilt, astigmatism, a bump and a
   stitch ripple are recovered to < 0.01 % / a few %) and on wafer `17013_2_P4_26`.
   - The apex of every scan shows concentric rings (a measurement effect of the laser microscope on

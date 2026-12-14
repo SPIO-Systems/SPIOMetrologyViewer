@@ -16,8 +16,8 @@ from tkinter import filedialog, messagebox, ttk
 import numpy as np
 from PIL import Image, ImageTk
 
-from . import io, measurements, wafer
-from .gui import PANEL_WIDTH, ImageView, loading, ready, status
+from . import io, measurements, style, wafer
+from .gui import PANEL_WIDTH, ImageView, background, background_done, loading
 from .gui_wafer import _pitch
 
 FRAME = "#9e9e9e"       # frame of a device with images
@@ -59,7 +59,7 @@ class WaferOverviewTab(ttk.Frame):
         inp = self.cfg.get("input", {})
         self.pattern = inp.get("device_pattern")
         self.thumb_px = int(self.cfg.get("output", {}).get("thumb_px", 256))
-        self.pw = int(PANEL_WIDTH * self.winfo_fpixels("1i") / 96)
+        self.pw = int(PANEL_WIDTH * style.factor())
         self.positions_path = measurement.positions
         self.positions = {}
         self.wafers = {}          # label -> image folder
@@ -93,9 +93,9 @@ class WaferOverviewTab(ttk.Frame):
         left.pack(side="left", fill="both", expand=True)
         top = ttk.Frame(left, padding=(8, 6))
         top.pack(fill="x")
-        self.title_lbl = ttk.Label(top, font=("Segoe UI", 12, "bold"))
+        self.title_lbl = ttk.Label(top, font=style.font(12, "bold"))
         self.title_lbl.pack(side="left")
-        self.count_lbl = ttk.Label(top, foreground="#666", font=("Segoe UI", 9))
+        self.count_lbl = ttk.Label(top, foreground="#666", font=style.font(9))
         self.count_lbl.pack(side="left", padx=(12, 0))
         self.canvas = tk.Canvas(left, background="white", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
@@ -109,7 +109,7 @@ class WaferOverviewTab(ttk.Frame):
         ttk.Button(btns, text="Position map...", command=self._ask_positions).pack(side="left", padx=6)
         pick = ttk.Frame(data)
         pick.pack(fill="x", pady=(6, 0))
-        ttk.Label(pick, text="Wafer:", font=("Segoe UI", 9, "bold")).pack(side="left")
+        ttk.Label(pick, text="Wafer:", font=style.font(9, "bold")).pack(side="left")
         ttk.Button(pick, text=">", width=3, command=lambda: self._step_wafer(1)).pack(side="right")
         ttk.Button(pick, text="<", width=3, command=lambda: self._step_wafer(-1)).pack(side="right", padx=2)
         self.wafer_box = ttk.Combobox(pick, textvariable=self.wafer_var, state="readonly")
@@ -124,7 +124,7 @@ class WaferOverviewTab(ttk.Frame):
 
         sel = ttk.LabelFrame(right, text="Selected device", padding=6)
         sel.pack(side="bottom", fill="x", pady=(8, 0))
-        self.sel_lbl = ttk.Label(sel, text="", font=("Consolas", 9), justify="left", wraplength=self.pw - 40)
+        self.sel_lbl = ttk.Label(sel, text="", font=style.mono(9), justify="left", wraplength=self.pw - 40)
         self.sel_lbl.pack(fill="x")
         self.open_btn = ttk.Button(sel, text="Open image...", command=self.open_device, state="disabled")
         self.open_btn.pack(anchor="e", pady=(4, 0))
@@ -218,6 +218,10 @@ class WaferOverviewTab(ttk.Frame):
     # ------------------------------------------------------------ drawing
 
     def draw(self):
+        with loading(f"{self.m.key}: drawing the wafer overview..."):
+            self._draw()
+
+    def _draw(self):
         c = self.canvas
         c.delete("all")
         self._hide_tip()
@@ -228,7 +232,7 @@ class WaferOverviewTab(ttk.Frame):
         n_img = sum(len(v) for v in self.devices.values())
         self.count_lbl.configure(text=f"{len(self.devices)} devices, {n_img} images" if self.folder else "")
         if not layout:
-            c.create_text(cw / 2, ch / 2, text="No devices to show.", fill="#888", font=("Segoe UI", 12))
+            c.create_text(cw / 2, ch / 2, text="No devices to show.", fill="#888", font=style.font(12))
             return
 
         xs = np.array([x for x, _ in layout.values()])
@@ -261,17 +265,15 @@ class WaferOverviewTab(ttk.Frame):
             else:
                 text = "loading..." if images and str(images[0]) in self._pending else (
                     "no thumbnail" if images else "no image")
-                c.create_text((ix0 + ix1) / 2, (iy0 + iy1) / 2, fill="#aaa", font=("Segoe UI", small),
+                c.create_text((ix0 + ix1) / 2, (iy0 + iy1) / 2, fill="#aaa", font=(style.UI, small),
                               text=text, tags=(tag,))
             label = f"U{dev:02d}" + (f"   ({len(images)} images)" if len(images) > 1 else "")
             c.create_text(gx, y1 - strip / 2, text=label, fill=STRIP_TEXT if images else "#777",
-                          font=("Segoe UI", strip_font, "bold"), tags=(tag,))
+                          font=(style.UI, strip_font, "bold"), tags=(tag,))
             c.tag_bind(tag, "<Button-1>", lambda e, d=dev: self.select(d))
             c.tag_bind(tag, "<Double-Button-1>", lambda e, d=dev: (self.select(d), self.open_device()))
             c.tag_bind(tag, "<Enter>", lambda e, d=dev: self._show_tip(e, d))
             c.tag_bind(tag, "<Leave>", lambda e: self._hide_tip())
-        if not self._pending:
-            ready()
 
     # ------------------------------------------------------------ thumbnails
 
@@ -318,9 +320,11 @@ class WaferOverviewTab(ttk.Frame):
             got = True
         if self._pending:
             done = sum(1 for v in self.devices.values() for p in v[:1] if str(p) in self._thumbs)
-            status(f"Making thumbnails: {done} of {len(self.devices)} devices "
-                   f"(the first time each image is read in full)...")
+            background(f"thumbs {id(self)}", f"{self.m.key}: thumbnails {done} of {len(self.devices)} "
+                                             "(first time: each image is read in full)")
             self.after(150, self._poll_thumbs)
+        else:
+            background_done(f"thumbs {id(self)}")
         if got:
             self.draw()
 
@@ -348,7 +352,7 @@ class WaferOverviewTab(ttk.Frame):
         tip.wm_overrideredirect(True)
         tip.wm_geometry(f"+{e.x_root + 16}+{e.y_root + 12}")
         tk.Label(tip, text="\n".join(lines), justify="left", background="#ffffe8", relief="solid",
-                 borderwidth=1, font=("Consolas", 8), padx=4, pady=2).pack()
+                 borderwidth=1, font=style.mono(8), padx=4, pady=2).pack()
         self._tip = tip
 
     def _hide_tip(self):
@@ -379,7 +383,7 @@ class ImageWindow(tk.Toplevel):
         self.wafer = tab.wafer_var.get()
         self.devices = dict(tab.devices)   # stays with this wafer when the tab shows another one
         self._raw = None
-        dpi = self.winfo_fpixels("1i") / 96
+        dpi = style.factor()
         w = min(int(1300 * dpi), int(self.winfo_screenwidth() * 0.9))
         h = min(int(900 * dpi), int(self.winfo_screenheight() * 0.85))
         self.geometry(f"{w}x{h}+{(self.winfo_screenwidth() - w) // 2}+{(self.winfo_screenheight() - h) // 3}")
@@ -393,7 +397,7 @@ class ImageWindow(tk.Toplevel):
         self.image_box.pack(side="left", padx=4)
         self.image_box.bind("<<ComboboxSelected>>", lambda e: self._show(self.image_box.current()))
         ttk.Button(bar, text="Fit", command=lambda: self.view.fit()).pack(side="left", padx=4)
-        self.hover = ttk.Label(bar, text="", foreground="#666", font=("Consolas", 9))
+        self.hover = ttk.Label(bar, text="", foreground="#666", font=style.mono(9))
         self.hover.pack(side="right")
         self.info = ttk.Label(self, text="", foreground="#444", padding=(8, 2))
         self.info.pack(side="bottom", anchor="w", fill="x")
