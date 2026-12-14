@@ -119,6 +119,7 @@ folder. For 17013_2:
 | P3 | Grating | `P3/<wafer>/Grading/` | particles, streaks (comets) and discoloured spots on the grating |
 | P3 | Mirror | `P3/<wafer>/Mirror/` | small particles and large defects on the cream mirror (gold strip ignored) |
 | P4 | 3D profile | `P4/<wafer>/*_P4_*.lext` | lens shape from LEXT 3D scans: radius of curvature, residual to the sphere, Zernike terms, stitching, bumps and pits |
+| T4 | Lens | `Templates/T4/<wafer>/<timestamp>/*_I.tif` | particles, fibres / scratches and large defects on the template lens (no centring) |
 | P5 | Mirror | `P5/<wafer>/<timestamp>/*_C.tif` | width and length of the mirror; particles, large defects and stains on it |
 | Full Stack | Layer thicknesses | `FullStacks/<stack>/ThicknessMeasurementsLext/*.tif*` | thickness of every glass, glue and polymer layer from a LEXT cross-section (one tall stitched image per device) |
 
@@ -138,7 +139,7 @@ configs of the analyses that use them. The tuning tab shows them locked.
 Per type:
 
 - `configs/<type>.yaml`: pipeline parameters. `analysis:` sets which analysis runs (`mirror`,
-  `lens`, `alignment`, `grating`, `p3_mirror`; see `spiometrologyviewer/analyses.py`). The P2 configs
+  `lens`, `alignment`, `grating`, `p3_mirror`, `t4_lens`; see `spiometrologyviewer/analyses.py`). The P2 configs
   have no `analysis` key and use `region: "mirror"` / `"lens"` instead. Each config file is also
   the template it is saved from (it keeps the comments).
 - `tolerances/<type>.yaml`: pass / warn / fail cutoffs.
@@ -456,6 +457,27 @@ the height map, the laser intensity and an invalid-pixel mask). Lengths are µm,
 The result image is the residual map (red above the sphere, blue below; scale in the text at the
 bottom left) with bumps outlined black and pits white.
 
+### T4 lens (templates)
+
+One LEXT laser-intensity image per device (`*_G001_I.tif`, grey, 1 µm/px), the lens filling the image.
+Only particles and defects are measured: the lens is found just to know what to analyse.
+
+1. **Find the lens**: as for P2 without mirror (outer edge of the dark lens, then the thin bright ring
+   inside it), searched from the image centre. The analysed disk ends `lens.inner_margin_um` inside the
+   ring. A disk of `lens.apex_exclude_um` around the apex, with its concentric measurement rings, is left out.
+2. **Lighting**: the background is a median over `illumination.median_um`. Unlike a smooth background,
+   it follows the step at the 2 × 2 stitching seam. The **noise map** is the local spread of
+   image / background. The dark outer zone is grainy (noise ~0.08 against ~0.017 inside), so the outer
+   `edge_band_um` is reported separately.
+3. **Dark objects**: a core is below `dark.t_ratio` and also more than `k_noise` × the local noise
+   below 1, so the grain doesn't count. Cores grow into touching fainter pixels. Holes up to
+   `fill_holes_um2` are filled, so a defect that shows only its dark outline isn't taken for a fibre.
+4. **Classes**: long and thin = **fibre** (also scratches), at least `large_min_diam_um` wide or
+   `large_min_length_um` long = **large defect**, the rest **particle**.
+
+`results.csv` has the dirt coverage of the inner area and of the edge band, the count and largest size
+per class, `noise_inner` / `noise_edge`, and `lens_found` as a check.
+
 ### P1 aperture and slit, P5 mirror
 
 The rectangle is found anywhere in the image and each side is followed line by line: the edge is where
@@ -510,6 +532,12 @@ map thumbnails are the squeezed stack (Raw) or a table of the layers (Result).
     discoloured.
   - **Alignment wafer map**: shows the marks in a row until `AlignmentMarkPositions.xlsx`
     (columns Position, X, Y, like `DevicePositionMap.xlsx`) is added.
+- T4 lens: first defaults, set by eye on wafers 17013_02_T4_08 … 12; the tolerances are provisional.
+  Only dark objects are found, not bright ones. In the grainy outer zone only clearly dark objects
+  count. The same defects are found on device 31 (and on device 1) of several wafers: they probably
+  come from the master.
+- Batch runs skip an image that can't be read (e.g. a truncated file, 17013_02_T4_09 device 26) and
+  say so. That device has no data on the wafer map.
 - P4 3D profile: first defaults, checked on a synthetic lens (R, tilt, astigmatism, a bump and a
   stitch ripple are recovered to < 0.01 % / a few %) and on wafer `17013_2_P4_26`.
   - The apex of every scan shows concentric rings (a measurement effect of the laser microscope on

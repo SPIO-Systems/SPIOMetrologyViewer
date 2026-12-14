@@ -1005,13 +1005,25 @@ def build(root, registry=measurements.DEFAULT_REGISTRY):
     project_bar(root, tabs).pack(side="top", fill="x")
     notebook = ttk.Notebook(root, style="Plate.TNotebook")
     notebook.pack(fill="both", expand=True)
+    plate_nbs = {}
     for plate, types in plates.items():
         plate_nb = ttk.Notebook(notebook, style="Type.TNotebook")
         notebook.add(plate_nb, text=f"  {plate}  ")
+        plate_nbs[plate] = plate_nb
         for m in types:
             tab = MeasurementTab(plate_nb, root, m)
             plate_nb.add(tab, text=f"  {m.name}  ")
             tabs[m.key] = tab
+
+    # Confocal height maps and layer thicknesses: their own tab, and per plate a "Confocal & layers" tab
+    from .gui_confocal import ConfocalTab, Context, PlateConfocalTab
+    confocal_ctx = Context(plates)
+    confocal_tab = ConfocalTab(notebook, confocal_ctx, select_me=lambda: notebook.select(confocal_tab))
+    for plate in confocal_ctx.cfg.get("plates", []):
+        if plate in plate_nbs:
+            plate_nbs[plate].add(PlateConfocalTab(plate_nbs[plate], plate, confocal_ctx, confocal_tab.show_file),
+                                 text="  Confocal & layers  ")
+    notebook.add(confocal_tab, text="  Confocal  ")
 
     def show_wafer(plate, name):
         """From the inventory: the wafer in the first type of its plate that has results for it."""

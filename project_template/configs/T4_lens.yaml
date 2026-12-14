@@ -1,0 +1,47 @@
+# T4 lens (templates): particles, fibres and large defects on the lens surface
+# (one LEXT laser-intensity image per device, in timestamped subfolders).
+
+# Pixel scale, from the image files (XResolution 10000 px/cm).
+um_per_px: 1.0
+
+# Analysis type (see spiometrologyviewer/analyses.py)
+analysis: "t4_lens"
+
+input:
+  image_glob: "*_I.tif"       # the laser-intensity image of each device
+  min_images: 10
+
+lens:                     # the round lens, only to know what to analyse (no centring numbers)
+  search_um: [975, 1100]  # outer edge of the dark lens (~1005) searched at this distance from the image centre,
+                          # starting outside the bright ring (~955)
+  ring_search_um: [10, 100]  # thin bright ring searched this far inside the outer edge
+  inner_margin_um: 30     # the analysed disk ends this far inside the bright ring
+  apex_exclude_um: 60     # disk around the apex left out (concentric rings from the measurement)
+
+edge_band_um: 150         # outer strip of the disk (the grainy dark zone) reported separately
+
+illumination:
+  median_um: 61           # background = median over this window: wider than any particle
+  blur_um: 5              # then smoothed
+
+saturation_level: 250     # grey value at or above this counts as overexposed
+
+dark:
+  t_ratio: 0.85           # a dark core is below this (image / background) ...
+  k_noise: 5              # ... and below 1 - k x the local noise
+  t_ratio_low: 0.93       # cores grow into touching pixels below this ...
+  k_noise_low: 2.5        # ... and below 1 - this x the local noise
+  noise_window_um: 51     # window over which the local noise is measured
+  min_area_px: 6
+  fill_holes_um2: 500     # holes up to this inside an object are filled (a defect showing only its outline)
+
+classify:
+  fibre_min_elongation: 4     # major / minor axis
+  fibre_min_thinness: 6       # skeleton_length^2 / area (~ length / width)
+  fibre_min_length_um: 30
+  large_min_diam_um: 40       # non-fibre objects at least this wide (equivalent diameter) ...
+  large_min_length_um: 100    # ... or this long are large defects, the rest are particles
+
+output:
+  crop_px: 96
+  thumb_px: 256           # size of the device thumbnails on the wafer map

@@ -11,6 +11,7 @@ The config key `analysis` picks one; P2 configs without it fall back to `region`
     p1_aperture P1 aperture: size and edges of the opening, dirt on the coating around it
     p1_slit     P1 slit: the same at higher magnification
     p5_mirror   P5 mirror: size of the mirror, dirt and stains on it
+    t4_lens     T4 templates: particles, fibres and large defects on the lens (LEXT intensity)
     full_stack  Full stack layer thicknesses: every glass, glue and polymer layer from a LEXT cross-section
     none        no analysis: the images can only be browsed
 
@@ -21,7 +22,7 @@ import importlib
 
 MODULES = {"p3_mirror": "p3mirror", "grating": "grating", "alignment": "alignment", "lens3d": "lens3d",
            "p1_aperture": "p1opening", "p1_slit": "p1opening", "p5_mirror": "p5mirror",
-           "full_stack": "fullstack"}
+           "full_stack": "fullstack", "t4_lens": "t4lens"}
 NAMES = ["mirror", "lens", *MODULES, "none"]
 
 

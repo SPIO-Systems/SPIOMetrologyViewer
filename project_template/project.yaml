@@ -27,3 +27,13 @@ full_stack:
 # Wafers scanned before the current folder layout, per plate, e.g. P2: [17013_2_P2_05, ...]. They are
 # listed and can be browsed, but only measurement types with `legacy: only` analyse them.
 legacy: {}
+
+# Confocal height / thickness maps (ZaberControl .xlsx files: "<wafer> <date> <time> <height|thickness>.xlsx"),
+# shown in the Confocal tab and, per plate wafer, in the plates' "Confocal & layers" tabs (see confocal.py).
+confocal:
+  data:                          # folder of the .xlsx files, relative to this folder, e.g.
+                                 # ../../../03 Production files/ConfocalHeightMaps
+  offset_mm: [-12, -58]          # confocal (x, y) + offset = position map (x, y): point (39, 58) is device 1
+  template_pattern: '_T(\d+)_'   # file names matching this are templates (17013_2_T4_12: template of P4)
+  template_mirror_x: true        # templates are measured with flipped polarity: X is mirrored
+  plates: [P1, P2, P3, P4, P5]   # plates that get a "Confocal & layers" tab

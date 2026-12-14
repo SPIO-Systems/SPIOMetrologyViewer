@@ -60,7 +60,11 @@ def run_batch(images, out, cfg, crops=True, progress=print, tuning_name=None, te
     paths = _list(images, _input(cfg)[0], recursive)
     results, objects = [], []
     for n, path in enumerate(paths, start=1):
-        a, m = pipeline.analyse(path, cfg)
+        try:
+            a, m = pipeline.analyse(path, cfg)
+        except OSError as e:   # unreadable file (e.g. truncated): no data for this device, the rest goes on
+            progress(f"[{n}/{len(paths)}] {Path(path).stem}: SKIPPED, can't read the image ({e})")
+            continue
         m["image_path"] = workspace.relative(path)
         if tuning_name:
             m["tuning"] = tuning_name

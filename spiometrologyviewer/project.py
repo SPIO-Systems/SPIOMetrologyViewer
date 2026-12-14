@@ -6,6 +6,8 @@
     wafer          units per wafer and the device position map
     lens, mirror, aperture, slit, p5_mirror, full_stack   design values, filled into the configs of the analyses that use them (DESIGN)
     legacy         per plate, wafers scanned before the current folder layout (see measurements.py)
+    confocal       confocal height / thickness maps (ZaberControl .xlsx files, see confocal.py): their
+                   folder, the offset to the device position map, templates and the plates showing them
 
 A project folder without project.yaml (a workspace from before projects) is read with defaults: the
 metrology folder is the project folder, and the plates are those in measurements.yaml.
@@ -32,6 +34,16 @@ DESIGN = {
 }
 
 
+# Defaults of project.yaml `confocal:` (see confocal.py)
+CONFOCAL = {
+    "data": None,                 # folder of the ZaberControl .xlsx files, relative to the project folder
+    "offset_mm": [0.0, 0.0],      # confocal (x, y) + offset = position map (x, y)
+    "template_pattern": r"_T(\d+)_",   # file names matching this are templates (T4: template of P4)
+    "template_mirror_x": True,    # templates are measured with flipped polarity: X mirrored
+    "plates": ["P1", "P2", "P3", "P4", "P5"],   # plates that get a "Confocal & layers" tab
+}
+
+
 @dataclass
 class Project:
     folder: Path
@@ -43,6 +55,7 @@ class Project:
     positions: Path = None
     design: dict = field(default_factory=dict)   # {"lens": {...}, "mirror": {...}}
     legacy: dict = field(default_factory=dict)   # {plate: {wafer, ...}}
+    confocal: dict = field(default_factory=dict)  # project.yaml `confocal:` with defaults (CONFOCAL)
 
     def is_legacy(self, plate, wafer):
         return wafer in self.legacy.get(plate, ())
@@ -84,7 +97,16 @@ def load(folder=None):
         positions=folder / w.get("positions", "DevicePositionMap.xlsx"),
         design={k: dict(data.get(k) or {}) for k in {s for s, _ in DESIGN}},
         legacy={str(p): {str(n) for n in names or []} for p, names in (data.get("legacy") or {}).items()},
+        confocal=_confocal(data.get("confocal") or {}, folder),
     )
+
+
+def _confocal(c, folder):
+    c = {**CONFOCAL, **{k: v for k, v in c.items() if v is not None}}
+    c["data"] = workspace.resolve(c["data"], folder) if c["data"] else None
+    c["offset_mm"] = [float(v) for v in c["offset_mm"]]
+    c["plates"] = [str(p) for p in c["plates"] or []]
+    return c
 
 
 def _inline(value, **kw):

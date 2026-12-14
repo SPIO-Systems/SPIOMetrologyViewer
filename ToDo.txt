@@ -12,6 +12,8 @@ P4:
 
 P5:
 Lower the exposure in the recipe: red and green are clipped on the mirror, so only blue shows the surface
+First step seems to do nothing. Maybe get rid of it.
+Confirm how the width and length of the mirror is calculated. Where is the calibration from pixel-um?
 
 Full Stack:
 Set um_per_px (LEXT objective of the cross-sections) and the nominal layer thicknesses (project.yaml full_stack: nominal_um), then switch on the tolerances

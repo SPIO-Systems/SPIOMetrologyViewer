@@ -36,6 +36,33 @@ def _short_names(names):
             for n in names}, prefix
 
 
+def draw_device_heatmap(fig, ax, agg, positions, flip, cmap, norm, label, hover=None, cells=None):
+    """One coloured box per device at its position, labelled with its number and value, and a colour
+    bar. `agg`: DataFrame indexed by device with x, y, v. Y points down unless `flip`. `hover(device,
+    row)` gives a box's hover text, appended to `cells` as (x0, y0, x1, y1, text)."""
+    pos = np.array(list(positions.values()), dtype=float) if positions else agg[["x", "y"]].to_numpy(dtype=float)
+    px, py = _pitch(pos[:, 0]), _pitch(pos[:, 1])
+    for dev, r in agg.iterrows():
+        y = -r["y"] if not flip else r["y"]
+        x0, y0 = r["x"] - px * 0.45, y - py * 0.45
+        color = cmap(norm(r["v"]))
+        ax.add_patch(Rectangle((x0, y0), px * 0.9, py * 0.9, facecolor=color, edgecolor="#555"))
+        dark = color[0] * 0.3 + color[1] * 0.6 + color[2] * 0.1 < 0.5
+        ax.text(r["x"], y + py * 0.2, str(int(dev)), ha="center", va="center", fontsize=7,
+                color="white" if dark else "black")
+        ax.text(r["x"], y - py * 0.12, f"{r['v']:.3g}", ha="center", va="center", fontsize=8,
+                weight="bold", color="white" if dark else "black")
+        if cells is not None and hover is not None:
+            cells.append((x0, y0, x0 + px * 0.9, y0 + py * 0.9, hover(int(dev), r)))
+    ys = -pos[:, 1] if not flip else pos[:, 1]
+    ax.set_xlim(pos[:, 0].min() - px, pos[:, 0].max() + px)
+    ax.set_ylim(ys.min() - py, ys.max() + py)
+    ax.set_aspect("equal")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, label=label, shrink=0.8)
+
+
 class StatsPanel(ttk.Frame):
     """Uses the wafers, positions and tolerances of `tab` (the same type's WaferMapTab), so
     tolerance changes there redraw it."""
@@ -380,29 +407,10 @@ class StatsPanel(ttk.Frame):
             ax.set_axis_off()
             ax.text(0.5, 0.5, "No data for this parameter.", ha="center", va="center", transform=ax.transAxes)
             return
-        pos = np.array(list(self.tab.positions.values())) if self.tab.positions else agg[["x", "y"]].to_numpy()
-        px, py = _pitch(pos[:, 0]), _pitch(pos[:, 1])
-        flip = self.tab.flip_y.get()
-        for dev, r in agg.iterrows():
-            y = -r["y"] if not flip else r["y"]          # Y down unless flipped, as on the map tab
-            x0, y0 = r["x"] - px * 0.45, y - py * 0.45
-            color = cmap(norm(r["v"]))
-            ax.add_patch(Rectangle((x0, y0), px * 0.9, py * 0.9, facecolor=color, edgecolor="#555"))
-            dark = color[0] * 0.3 + color[1] * 0.6 + color[2] * 0.1 < 0.5
-            ax.text(r["x"], y + py * 0.2, str(int(dev)), ha="center", va="center", fontsize=7,
-                    color="white" if dark else "black")
-            ax.text(r["x"], y - py * 0.12, f"{r['v']:.3g}", ha="center", va="center", fontsize=8,
-                    weight="bold", color="white" if dark else "black")
-            self._map_cells.append((x0, y0, x0 + px * 0.9, y0 + py * 0.9,
-                                    f"device {int(dev)}: {stat} {fmt(float(r['v']))} over {int(r['n'])} wafer(s)"))
-        ys = -pos[:, 1] if not flip else pos[:, 1]
-        ax.set_xlim(pos[:, 0].min() - px, pos[:, 0].max() + px)
-        ax.set_ylim(ys.min() - py, ys.max() + py)
-        ax.set_aspect("equal")
-        ax.set_xticks([])
-        ax.set_yticks([])
         unit = "% of wafers failing" if stat == "% fail" else f"{stat} of {param.label}"
-        self.fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, label=unit, shrink=0.8)
+        draw_device_heatmap(self.fig, ax, agg, self.tab.positions, self.tab.flip_y.get(), cmap, norm, unit,
+                            lambda dev, r: f"device {dev}: {stat} {fmt(float(r['v']))} over {int(r['n'])} wafer(s)",
+                            self._map_cells)
         ax.set_title(f"Per position over {len(wafers)} wafer(s): {unit}")
 
     def _scatter(self, ax, df, wafers, px, py):
