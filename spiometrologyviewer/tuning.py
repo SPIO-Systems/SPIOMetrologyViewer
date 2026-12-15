@@ -3,8 +3,8 @@
 A tuning is identified by its parameter values: running or saving parameters that match an existing
 tuning reuses its name, anything else creates tunings/<config name>/<config name>_<YYYYMMDD_HHMMSS>_<user>.yaml.
 The batch writes the name into results.csv (column `tuning`), so displayed data always says which
-tuning it came from. The `output` section (crop / thumbnail sizes) doesn't change any number, so it
-is not part of the comparison.
+tuning it came from. The `output` section (crop / thumbnail sizes) and `input.min_images` (which
+folders count as wafers) don't change any number, so they are not part of the comparison.
 """
 import copy
 import re
@@ -19,6 +19,7 @@ ROOT = workspace.PROJECT
 TUNINGS = ROOT / "tunings"
 UNKNOWN = "unknown"
 _IGNORED = ("output",)
+_IGNORED_INPUT = ("min_images",)   # only decides which folders count as wafers
 
 
 def tunings_dir(config_path):
@@ -30,6 +31,8 @@ def tunings_dir(config_path):
 def _key(cfg):
     """The parts of a config that affect the results, normalised (60 == 60.0, tuples == lists)."""
     cfg = {k: v for k, v in cfg.items() if k not in _IGNORED and not str(k).startswith("_")}
+    if isinstance(cfg.get("input"), dict):
+        cfg["input"] = {k: v for k, v in cfg["input"].items() if k not in _IGNORED_INPUT}
     return yaml.safe_load(yaml.safe_dump(cfg, sort_keys=True))
 
 

@@ -4,7 +4,7 @@ analysis: "lens3d"
 
 input:
   image_glob: "*_P4_*.lext"   # one scan per lens (the folders also hold colour .tiff exports and .poir raw data)
-  min_images: 10              # a folder holding at least this many of them directly is one wafer
+  min_images: 1               # every P4/* folder with a scan is a wafer (test wafers hold only a few lenses)
 
 # Calibration factors on top of the scan's own scale. A LEXT CSV export in the wafer folder (with
 # "X Calibration" in its header) takes precedence; these are used when there is none.
